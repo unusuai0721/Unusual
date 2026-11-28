@@ -5,7 +5,7 @@ import { checkedImage, qqImageUrl, IMAGE_TOKENS } from './vision.mjs';
 const JSON_LIMIT = 2 * 1024 * 1024;
 const AUDIO_LIMIT = 12 * 1024 * 1024;
 const MAX_MESSAGE = 32_000;
-const ONEBOT_ACTIONS = new Set(['get_qzone_msg_list','get_qzone_comment_list','get_qzone_comment_replies','comment_qzone','send_qzone_msg','get_login_info', 'get_group_list', 'get_status', 'send_group_msg', 'group_poke', 'send_private_msg', 'get_friend_list', 'friend_poke', 'get_group_member_list']);
+const ONEBOT_ACTIONS = new Set(['fetch_custom_face_detail','fetch_custom_face','get_qzone_msg_list','get_qzone_comment_list','get_qzone_comment_replies','comment_qzone','send_qzone_msg','get_login_info', 'get_group_list', 'get_status', 'send_group_msg', 'group_poke', 'send_private_msg', 'get_friend_list', 'friend_poke', 'get_group_member_list']);
 const AUDIO_FORMATS = {
   mp3: 'audio/mpeg', wav: 'audio/wav', opus: 'audio/ogg',
   aac: 'audio/aac', flac: 'audio/flac',
@@ -280,6 +280,11 @@ function outgoingMessage(message) {
 export async function onebotCall(config, action, params = {}) {
   if (!ONEBOT_ACTIONS.has(action)) invalid('未授权的 OneBot 操作。');
   let body = {};
+  if(action==='fetch_custom_face_detail'||action==='fetch_custom_face'){
+    const count=Number(params.count??48);
+    if(!Number.isInteger(count)||count<1||count>500)invalid('QQ 收藏读取数量必须为 1–500');
+    body={count};
+  }
   if(['get_qzone_msg_list','get_qzone_comment_list','get_qzone_comment_replies','comment_qzone'].includes(action))body=params;
   if(action==='send_qzone_msg'){
     if(typeof params.content!=='string'||!params.content.trim()||params.content.length>1600||params.ugc_right!==4)invalid('动态发布参数无效');

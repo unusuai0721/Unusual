@@ -2,7 +2,7 @@
 export const IMAGE_TOKENS = 1200;
 export function qqImageUrl(value) {
   if(typeof value!=='string'||value.length>8192)return null;
-  try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.hash&&(!u.port||u.port==='443')&&['multimedia.nt.qq.com.cn','gchat.qpic.cn','c2cpicdw.qpic.cn','gchat.qlogo.cn'].includes(u.hostname)?u.href:null;}catch{return null;}
+  try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.hash&&(!u.port||u.port==='443')&&(['multimedia.nt.qq.com.cn','gchat.qlogo.cn'].includes(u.hostname)||u.hostname.endsWith('.qpic.cn'))?u.href:null;}catch{return null;}
 }
 export function imageMime(b) {
   if(b.length<12)return null;

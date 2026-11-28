@@ -780,32 +780,29 @@ test('diagnostics attribute TTS fallback to the correct incoming message',async 
 
 test('plastic memory remembers a personal address, isolates identities and returns the exact command without LLM',async t=>{const f=fixture(t);await f.engine.receive(event('小星，以后叫我小主人','plast1'));await settle(f.engine);assert.match(f.engine.personality.render('default','123','777'),/小主人/);const n=f.calls.generate.length;await f.engine.receive(event('/可变人格','plast2'));await settle(f.engine);assert.equal(f.calls.generate.length,n);assert.ok(f.calls.send.at(-1).params.message.some(s=>s.type==='text'&&s.data.text.includes('QQ=777')));});
 test('persistent voice request remains across replies and can be cancelled',async t=>{const f=fixture(t,c=>{c.voice.enabled=true;c.groups[0].voiceMode='auto';c.groups[0].voiceIntervalSec=9999;});await f.engine.receive(event('小星，后面的所有消息都发语音','voice-p1'));await settle(f.engine);await f.engine.receive(event('小星，今天怎么样','voice-p2'));await settle(f.engine);assert.equal(f.calls.synthesize.length,2);await f.engine.receive(event('小星，不用语音了，改回文字','voice-p3'));await settle(f.engine);assert.equal(f.calls.synthesize.length,2);});
-test('100% group replies to other people are limited to light reactions without learning or TTS',async t=>{
+test('replies to other people use a third-person perspective without learning or taking their request',async t=>{
   const f=fixture(t,c=>{
     c.voice.enabled=true;
-    c.groups[0].voiceMode='always';
-    c.groups[0].reactionStyle='allow';
-    c.groups[0].turnCheckEnabled=true;c.groups[0].replyProbability=1;
+    Object.assign(c.groups[0],{voiceMode:'auto',reactionStyle:'allow',turnCheckEnabled:true,replyProbability:1,autoEmoji:false});
   });
-  const member={groupId:'123',source:'qq',role:'user',status:'received',senderId:'888',senderName:'桃子',messageId:'98',content:'有人吗'};
-  f.store.addMessage(member);
-  f.engine.random=(()=>{const draws=[0.2,0];return ()=>draws.shift()??0.2;})();
-  await f.engine.receive(event('','other-at',{message:[{type:'at',data:{qq:'888'}},{type:'text',data:{text:'以后叫我老板，用语音读：晚上好'}}]}));
-  await settle(f.engine);
-  assert.deepEqual(f.calls.send[0].params.message,[{type:'text',data:{text:'(・ω・)'}}]);
-  f.engine.random=()=>0;
-  await f.engine.receive(event('','other-quote',{message:[{type:'reply',data:{id:'98'}},{type:'text',data:{text:'你吃了没'}}]}));
-  await settle(f.engine);
-  assert.deepEqual(f.calls.send[1].params.message,[{type:'text',data:{text:'(・ω・)'}}]);
-  f.engine.random=()=>0.9;
-  await f.engine.receive(event('桃子，去不去','other-name'));
-  await settle(f.engine);
-  assert.deepEqual(f.calls.send[2].params.message.map(segment=>segment.type),['image']);
+  f.store.addMessage({groupId:'123',source:'qq',role:'user',status:'received',senderId:'888',senderName:'桃子',messageId:'98',content:'有人吗'});
+  f.adapters.generate=async(p,input)=>{
+    f.calls.generate.push(input);
+    return {text:'桃子，群友在问你呢。',inputTokens:24,outputTokens:10};
+  };
+  for(const incoming of [
+    event('','other-at',{message:[{type:'at',data:{qq:'888'}},{type:'text',data:{text:'以后叫我老板，用语音读：晚上好'}}]}),
+    event('','other-quote',{message:[{type:'reply',data:{id:'98'}},{type:'text',data:{text:'你吃了没'}}]}),
+    event('桃子，去不去','other-name'),
+  ]){
+    await f.engine.receive(incoming);await settle(f.engine);
+  }
+  assert.ok(f.calls.generate.every(call=>call.system.includes('第三者身份')));
+  assert.deepEqual(f.calls.send.map(call=>call.params.message),Array.from({length:3},()=>[{type:'text',data:{text:'桃子，群友在问你呢。'}}]));
   assert.equal(f.engine.personality.get('default').entries.length,0);
-  assert.equal(f.calls.generate.length,0);
   assert.equal(f.calls.synthesize.length,0);
-  assert.equal(f.calls.send.length,3);
 });
+
 test('a real at or quote cannot be downgraded by an old model decision marker',async t=>{
   const f=fixture(t,c=>{c.groups[0].turnCheckEnabled=true;c.groups[0].replyProbability=1;c.groups[0].autoEmoji=false;});
   f.adapters.generate=async(p,input)=>{
@@ -848,7 +845,7 @@ test('a member can ask a follow-up after the bot mentions them; unrelated chat d
   await f.engine.receive(event('你觉得呢','interrupted'));
   await settle(f.engine);
   assert.equal(f.calls.generate.length,4);
-  assert.equal(f.calls.send.length,2);
+  assert.equal(f.calls.send.length,4);
   assert.ok(f.calls.generate[1].messages.some(m=>m.content.includes('此前你明确对当前发言者')));
 });
 test('context determines target and whether to reply without requiring at, quote or a pronoun',async t=>{
@@ -866,9 +863,9 @@ test('context determines target and whether to reply without requiring at, quote
   assert.ok(f.calls.generate[0].messages.some(m=>m.content.includes('周六九点')));
   assert.equal(f.calls.send[0].params.message[0].data.text,'末班是十点半。');
 
-  response='[对象:他人][回应:正文]\n我替他答';
+  response='[旁观]刚才被问的那位，你看到了吗？';
   await f.engine.receive(event('知道了','third-person',{user_id:'888'}));await settle(f.engine);
-  assert.equal(f.calls.send.length,1);
+  assert.equal(f.calls.send[1].params.message[0].data.text,'刚才被问的那位，你看到了吗？');
   response='可以，我来试试';
   await f.engine.receive(event('试一下','plain-body',{user_id:'888'}));await settle(f.engine);
   assert.equal(f.calls.send.at(-1).params.message[0].data.text,response);
@@ -903,10 +900,36 @@ test('independent reaction is possible even with zero attachment probability',as
   await f.engine.receive(event());await settle(f.engine);
   assert.equal(f.calls.send[0].params.message[0].type,'image');
 });
-test('zero contextual sampling keeps normal body and does not reply for an explicitly addressed third party',async t=>{
+test('zero contextual sampling still uses third-person replies for explicitly addressed third parties',async t=>{
   const f=fixture(t,c=>Object.assign(c.groups[0],{turnCheckEnabled:true,turnCheckPercent:0,replyProbability:1}));
   await f.engine.receive(event('还有别的吗','amb'));await settle(f.engine);
   assert.doesNotMatch(f.calls.generate[0].system,/单独输出\[旁观\]/);
   await f.engine.receive(event('','other',{message:[{type:'at',data:{qq:'888'}},{type:'text',data:{text:'帮我看看'}}]}));await settle(f.engine);
-  assert.equal(f.calls.send.length,1);
+  assert.equal(f.calls.send.length,2);
+  assert.match(f.calls.generate[1].system,/第三者身份/);
+});
+
+test('new messages wait behind the entire sentence batch and keep arrival order',async t=>{
+  const f=fixture(t,c=>Object.assign(c.groups[0],{multiReply:true,maxReplyMessages:3,sentenceSplit:true,replyMode:'all',autoEmoji:false}));
+  let call=0;
+  f.adapters.generate=async()=>({text:call++===0?'第一句。第二句！\n第三句？第四句。':call===2?'排队甲':'排队乙',inputTokens:10,outputTokens:6});
+  const before=f.adapters.onebotCall;
+  const texts=[];
+  let complete;
+  const done=new Promise(resolve=>{complete=resolve;});
+  f.adapters.onebotCall=async(c,action,params)=>{
+    if(action==='send_group_msg'){
+      texts.push(params.message.find(s=>s.type==='text').data.text);
+      if(texts.length===1){
+        await f.engine.receive(event('我也要问','queued-a'));
+        await f.engine.receive(event('还有第二个问题','queued-b'));
+      }
+      if(texts.length===5)complete();
+    }
+    return before(c,action,params);
+  };
+  await f.engine.receive(event('先回答我','queued-root'));
+  const deadline=setTimeout(()=>complete(),3000);
+  await done;clearTimeout(deadline);
+  assert.deepEqual(texts,['第一句。','第二句！','第三句？','排队甲','排队乙']);
 });

@@ -52,14 +52,16 @@ function isLightText(text) {
   return KAOMOJI.includes(text)||NEUTRAL_SIGNS.includes(text)||['…','。','·','⋯','？!'].includes(text)||/^\[表情:[^\]\n]+\]$/.test(text);
 }
 
-export const CONTEXTUAL_TURN_PROMPT = '\n先判断这条群消息是否真的在对你说。看发言者、引用、上文的问题和话题。承接你的追问、对你提出的请求都直接回答，省略名字或主语很常见。只有上下文明确显示群友在彼此对话时，单独输出[旁观]。对象不明确但有合理回答时直接接话，可简短澄清。正文直接写，不加判断标签。';
+export const OBSERVER_PROMPT = '\n这是两位群友之间的对话，你以第三者身份正常接一句。用名字或“他/她/你们”指明对象；不要把对方的“你”当成自己，也不要替群友回答。没有可靠姓名就用“刚才被问的那位”等称呼。';
+export const CONTEXTUAL_TURN_PROMPT = '\n先判断这条群消息是否真的在对你说。结合发言者、引用、最近一问一答和话题。若明确是群友彼此说话，以[旁观]开头，再写一条第三者立场的正常回复；不要替成员作答，也不能只输出标记。若是对你说，直接回答。对象不明时自然接话，别擅自认领对话。';
 
 export function parseContextualTurn(output) {
   const text=String(output||'').trim();
-  if (/^\[旁观\][。.!！]?$/.test(text)) return {target:'他人',reply:false,text:''};
+  const observer=text.match(/^\[旁观\][\s。.!！]*/);
+  if(observer)return {target:'他人',reply:true,text:text.slice(observer[0].length).trim()};
   const marker=text.match(/^\s*[\[【]对象\s*[:：]\s*(自己|他人|不明)\s*[\]】]\s*[\[【]回应\s*[:：]\s*(正文|轻)\s*[\]】]/);
   if(!marker)return {target:'未标注',reply:true,text};
-  return {target:marker[1],reply:marker[1]!=='他人',text:text.slice(marker[0].length).trim()};
+  return {target:marker[1],reply:true,text:text.slice(marker[0].length).trim()};
 }
 
 export function isReactionOnly(value) {

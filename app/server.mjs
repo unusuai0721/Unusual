@@ -1,3 +1,4 @@
+import {QqFavorites} from './lib/qq-favorites.mjs';
 import {mentionRoster} from './lib/mention-targets.mjs';
 import {CommentSchedule} from './lib/comment-schedule.mjs';
 import {pollMomentComments} from './lib/moment-comments.mjs';
@@ -43,12 +44,14 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
   const backups=new DataBackups(store);
   const memeWiki=new MemeWiki(store);
   const voiceLibrary=new VoiceLibrary(store,providers);
-  const engine = new Engine(store, { memeWiki, adapters: providers, media, canSend: group => group?.channel==='official'?official.canSend(group):bridge.connected });
+  const engine = new Engine(store, { memeWiki, adapters: providers, media, canSend: group => group?.channel==='official'?official.canSend(group):bridge.connected&&(!group?.accountUin||group.accountUin===(napcat.activeUin||String(bridge.info?.user_id||''))) });
   const napcat = new NapCat(store,{basePort:port===4210?4210:3210});
   const official = new OfficialQQ(store,{...officialOptions,onEvent:(event,parsed)=>engine.receive(event,parsed)});
   providers.sendOfficial=(group,segments,guard)=>official.sendGroup(group,segments,guard);
   const adminToken = token(), sessionToken = token(), started = Date.now();
   let bridge = { connected: false, lastCheckedAt: null, error: '' }, closed = false, busyApi = 0;
+  const favorites=new QqFavorites(store,providers.onebotCall,()=>bridge.connected?String(bridge.info?.user_id||store.configView.bot.selfId||''):'');
+  engine.qqFavorites=favorites;
   let server, actualPort = port, closePromise, activeHandlers = 0;
   const drainWaiters = [];
   const incoming = { acceptedEvents:0, authFailures:0, lastReceivedAt:null, lastError:'' };
@@ -76,6 +79,8 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
     try {
       const cfg = store.config.onebot;
       const info = await providers.onebotCall(cfg, 'get_login_info', {});
+      if(cfg.baseUrl===napcat.apiUrl&&napcat.managed()?.enabled&&(!napcat.activeUin||String(info?.user_id)!==napcat.activeUin))
+        throw error(409,'正在确认当前 QQ 账号，请稍后再试');
       const groups = await providers.onebotCall(cfg, 'get_group_list', {});
       bridge = { connected: true, lastCheckedAt: new Date().toISOString(), error: '', info };
       if (info?.user_id && !store.config.bot.selfId) { const c = store.config; c.bot.selfId = String(info.user_id); store.saveConfig(c); }
@@ -120,6 +125,9 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
           throw error(401, 'OneBot 上报鉴权失败');
         }
         const data = jsonBody(raw);
+        const personalManaged=cfg.baseUrl===napcat.apiUrl&&napcat.managed()?.enabled;
+        if(personalManaged&&(!napcat.activeUin||String(data.self_id||'')!==napcat.activeUin))
+          return respond(res,200,{accepted:false,reason:'account_switching'});
         incoming.acceptedEvents++; incoming.lastReceivedAt=new Date().toISOString(); incoming.lastError='';
         if(data.post_type==='message'&&['group','private'].includes(data.message_type)) bridge = {...bridge,connected:true,lastCheckedAt:new Date().toISOString(),error:''};
         // receipt does not imply a model reply; engine debounces asynchronously.
@@ -153,13 +161,20 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if (route === '/api/config' && method === 'GET') return respond(res, 200, store.config);
       if (route === '/api/config' && method === 'PUT') {
         const oldConfig=store.config; const previous = oldConfig.onebot;
-        const c = store.saveConfig(jsonBody(await body(req, 2000000)));
+        const next=jsonBody(await body(req,2000000));
+        if(napcat.activeUin&&Array.isArray(next.groups))for(const group of next.groups){
+          if(group.channel!=='official'){
+            const old=oldConfig.groups.find(item=>item.id===group.id);
+            group.accountUin=old?.accountUin||napcat.activeUin;
+          }
+        }
+        const c=store.saveConfig(next);
         if (previous.baseUrl !== c.onebot.baseUrl || previous.accessToken !== c.onebot.accessToken) bridge = { connected: false, lastCheckedAt: null, error: '' };
         for(const group of c.groups){const old=oldConfig.groups.find(g=>g.id===group.id);if(old&&old.personaId!==group.personaId)engine.resetContext(group.id);}
         if(JSON.stringify(oldConfig.official)!==JSON.stringify(c.official)){official.stop();await official.drain();official.start();}
         return respond(res, 200, c);
       }
-      if (route === '/api/qq/stopped' && method === 'POST') { const data=jsonBody(await body(req,4096));bridge = {...bridge,connected:false};if(data.persist)napcat.setAutoStart(false);napcat.invalidate();return respond(res,200,{ok:true}); }
+      if (route === '/api/qq/stopped' && method === 'POST') { const data=jsonBody(await body(req,4096));bridge = {...bridge,connected:false};if(data.persist)napcat.setAutoStart(false);napcat.activeUin='';favorites.clear();engine.personalDisconnected();napcat.invalidate();return respond(res,200,{ok:true}); }
       if(route==='/api/qq/unbind'&&method==='POST'){if(jsonBody(await body(req,4096)).confirm!=='UNBIND')throw error(400,'请确认解绑');const result=await napcat.unbind();bridge={...bridge,connected:false};return respond(res,200,result);}
       if(route==='/api/official/status'&&method==='GET')return respond(res,200,official.status());
       if(route==='/api/official/connect'&&method==='POST'){const c=store.config;c.official.enabled=true;store.saveConfig(c);official.stop();await official.drain();official.start();return respond(res,200,{ok:true});}
@@ -184,8 +199,15 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if(route==='/api/memories'&&method==='POST')return respond(res,200,engine.memories.save(jsonBody(await body(req,8192))));
       if(route==='/api/memories'&&method==='DELETE')return respond(res,200,engine.memories.remove(jsonBody(await body(req,4096)).id));
       if(route==='/api/context/reset'&&method==='POST'){const d=jsonBody(await body(req,4096));return respond(res,200,engine.resetContext(String(d.groupId||'')));}
-      if (route === '/api/qq/prepare' && method === 'POST') return respond(res, 200, napcat.prepare());
-      if (route === '/api/qq/status' && method === 'GET') return respond(res, 200, await napcat.status());
+      if (route === '/api/qq/prepare' && method === 'POST'){
+        const {account}=jsonBody(await body(req,4096));
+        if(napcat.pending)await napcat.pending;
+        const result=napcat.prepare(account);
+        bridge={connected:false,lastCheckedAt:null,error:''};
+        favorites.clear();
+        return respond(res,200,result);
+      }
+      if (route === '/api/qq/status' && method === 'GET') return respond(res,200,{...await napcat.status(),accounts:napcat.accounts()});
       if (route === '/api/qq/refresh' && method === 'POST') return respond(res, 200, await napcat.refreshQr());
       if (route === '/api/qq/qrcode' && method === 'GET') { const image=napcat.qrImage();res.writeHead(200, {'Content-Type':'image/png','Cache-Control':'no-store'});return res.end(image); }
       if (route === '/api/bridge/test' && method === 'POST') return respond(res, 200, await checkBridge());
@@ -222,8 +244,17 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
         const result=chooseStarterOffer(store,media,kind,choice);
         return respond(res,200,{...result,offers:starterOffers(store),...(kind==='personas'&&choice==='import'?{config:store.config}:{})});
       }
+      if(route==='/api/emoji/favorites'&&method==='GET')return respond(res,200,{items:favorites.items()});
+      if(route==='/api/emoji/favorites'&&method==='POST')return respond(res,200,await favorites.sync());
+      if(route==='/api/emoji/favorites'&&method==='PUT')return respond(res,200,favorites.set(jsonBody(await body(req,8192))));
+      if(route==='/api/emoji/favorites/image'&&method==='GET'){
+        const image=await favorites.image(url.searchParams.get('id'));
+        res.writeHead(200,{'Content-Type':image.mime,'Cache-Control':'private, max-age=60'});
+        return res.end(Buffer.from(image.base64,'base64'));
+      }
+      if(route==='/api/emoji/tag'&&method==='POST')return respond(res,200,await engine.tagEmoji(jsonBody(await body(req))));
       if(route==='/api/emoji/bundle' && method==='POST') return respond(res,200,importBundle(store,media));
-      if (route === '/api/emoji' && method === 'GET') return respond(res, 200, { items: media.listEmoji(),bundleEnabled:bundleEnabled(store) });
+      if (route === '/api/emoji' && method === 'GET') return respond(res, 200, { items:media.listEmoji(),favorites:favorites.items(),bundleEnabled:bundleEnabled(store) });
       if (route === '/api/emoji' && method === 'POST') return respond(res, 201, media.upload(jsonBody(await body(req))));
       if (route === '/api/emoji' && method === 'PUT') return respond(res, 200, media.setTags(jsonBody(await body(req, 8192))));
       if (route === '/api/emoji' && method === 'DELETE') return respond(res, 200, media.remove(jsonBody(await body(req, 4096)).name));

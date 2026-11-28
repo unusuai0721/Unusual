@@ -22,19 +22,25 @@ export class NapCat {
       httpSseServers:[],websocketServers:[],websocketClients:[],plugins:[]
     }, musicSignUrl:'',enableLocalFile2Url:false,parseMultMsg:false,imageDownloadProxy:'' };
   }
-  prepare() {
+  accounts(){return this.managed()?.accounts||[];}
+  prepare(selection) {
     const p = this.store.paths;
     for (const dir of ['data/napcat/config','data/napcat/cache','data/napcat/logs','data/napcat/plugins','data/qq','data/bridge-profile','data/temp']) p.ensureDir(dir);
     const current = this.managed(), config = this.store.config;
+    const accounts=current?.accounts||[];
+    if(selection!==undefined&&selection!==''&&!accounts.some(account=>account.uin===selection))
+      throw new Error('只允许切换到已在本机扫码的账号');
+    this.activeUin='';
+    this.expectedUin=selection;
     if (!current || config.onebot.baseUrl !== this.apiUrl || !config.onebot.accessToken) config.onebot.accessToken = token();
     config.onebot.baseUrl = this.apiUrl;
     this.store.saveConfig(config);
     let web = {};
     try { web = JSON.parse(fs.readFileSync(p.resolve('data/napcat/config/webui.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
     const webToken = current?.webToken || token();
-    p.writeJson('data/napcat/config/webui.json', { ...web, host:'127.0.0.1',port:this.basePort+1,token:webToken,loginRate:20,autoLoginAccount:web.autoLoginAccount || '',disableWebUI:false,accessControlMode:'whitelist',ipWhitelist:['127.0.0.1','::1'],enableXForwardedFor:false,enable2FA:false });
+    p.writeJson('data/napcat/config/webui.json', { ...web, host:'127.0.0.1',port:this.basePort+1,token:webToken,loginRate:20,autoLoginAccount:selection??(web.autoLoginAccount || ''),disableWebUI:false,accessControlMode:'whitelist',ipWhitelist:['127.0.0.1','::1'],enableXForwardedFor:false,enable2FA:false });
     p.writeJson('data/napcat/config/onebot11.json', this.desiredConfig());
-    p.writeJson('data/napcat-managed.json', { version:1,enabled:true,webToken });
+    p.writeJson('data/napcat-managed.json', { version:1,enabled:true,webToken,accounts });
     this.expires = 0; this.invalidate(); return { ok:true };
   }
   async unbind({isRunning}={}) {
@@ -48,9 +54,9 @@ export class NapCat {
       const validate=rel=>{const abs=p.resolve(rel);if(!fs.existsSync(abs))return;if(fs.lstatSync(abs).isDirectory())for(const name of fs.readdirSync(abs))validate(path.join(rel,name));};
       for(const rel of targets)validate(rel);
       const c=this.store.config;c.bot.selfId='';for(const g of c.groups)if(g.channel!=='official')g.enabled=false;this.store.saveConfig(c);
-      const m=this.managed();if(m)p.writeJson('data/napcat-managed.json',{...m,enabled:false});
+      const m=this.managed();if(m)p.writeJson('data/napcat-managed.json',{...m,enabled:false,accounts:[]});
       for(const rel of targets)fs.rmSync(p.resolve(rel),{recursive:true,force:true});
-      this.credential='';this.expires=0;this.savedUin='';this.invalidate();
+      this.credential='';this.expires=0;this.savedUin='';this.activeUin='';this.expectedUin=undefined;this.invalidate();
       this.store.log('info','qq.unbound','本软件的 QQ 登录状态已清除，NapCat 群已暂停；历史记录和人设保留');
       return {ok:true,historyPreserved:true};
     } finally {this.unbinding=false;}
@@ -95,6 +101,11 @@ export class NapCat {
       let info=null, setupError='';
       if(s.isLogin) {
         info=await this.call('QQLogin/GetQQLoginInfo');
+        const active=String(info?.uin||info?.user_id||'');
+        if(this.expectedUin&&this.expectedUin!==active){
+          this.activeUin='';
+          return {available:true,isLogin:false,error:'扫码账号与所选 QQ 不同，请重新切换或选择扫码添加。'};
+        }
         const desired=this.desiredConfig(), fingerprint=JSON.stringify(desired);
         if(this.synced!==fingerprint && this.store.config.onebot.baseUrl===this.apiUrl) {
           try { await this.call('OB11Config/SetConfig',{config:JSON.stringify(desired)}); this.synced=fingerprint; }
@@ -103,14 +114,28 @@ export class NapCat {
         const uin=String(info?.uin || info?.user_id || '');
         if(/^[1-9]\d{4,19}$/.test(uin)) {
           const c=this.store.config;
-          if(c.bot.selfId!==uin){c.bot.selfId=uin;this.store.saveConfig(c);}
-          if(this.savedUin!==uin){await this.call('QQLogin/SetQuickLoginQQ',{uin});this.savedUin=uin;}
+          const previous=c.bot.selfId;
+          let changed=previous!==uin;
+          for(const group of c.groups){
+            if(group.channel!=='official'&&!group.accountUin){
+              group.accountUin=/^[1-9]\d{4,19}$/.test(previous)?previous:uin;
+              changed=true;
+            }
+          }
+          if(changed){c.bot.selfId=uin;this.store.saveConfig(c);}
+          this.activeUin=uin;
+          if(this.savedUin!==uin){
+            const entry={uin,nickname:String(info?.nick||info?.nickname||'').slice(0,80)};
+            const accounts=[...this.accounts().filter(account=>account.uin!==uin),entry].slice(-12);
+            this.store.paths.writeJson('data/napcat-managed.json',{...this.managed(),accounts});
+            try{await this.call('QQLogin/SetQuickLoginQQ',{uin});this.savedUin=uin;}catch{}
+          }
         }
-      } else this.synced='';
+      } else {this.synced='';this.activeUin='';}
       const qr=this.store.paths.resolve('data/napcat/cache/qrcode.png');
       const stat=fs.existsSync(qr)?fs.statSync(qr):null;
       return {available:true,isLogin:!!s.isLogin,isOffline:!!s.isOffline,phase:s.loginPhase||'waiting',scanned:!!s.qrLoginAccepted,qrVersion:stat?.mtimeMs || 0,hasQr:!s.isLogin&&!!stat,info:info?{uin:info.uin||info.user_id||'',nickname:info.nick||info.nickname||''}:null,error:setupError || (s.loginError?'QQ 登录未完成，请在手机上检查提示或刷新二维码。':'')};
-    } catch { return {available:false,isLogin:false,phase:'starting',error:'QQ 组件尚未连接。首次启动通常需要十几秒；若持续未连接，请查看组件状态后重试。'}; }
+    } catch { this.activeUin='';return {available:false,isLogin:false,phase:'starting',error:'QQ 组件尚未连接。首次启动通常需要十几秒；若持续未连接，请查看组件状态后重试。'}; }
   }
   async refreshQr() { await this.call('QQLogin/RefreshQRcode');this.cache=null;return {ok:true}; }
   qrImage() {

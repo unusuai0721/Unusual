@@ -1,7 +1,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$NodeDirectory,
     [Parameter(Mandatory=$true)][string]$ElectronDirectory,
-    [string]$OutputDirectory
+    [string]$OutputDirectory,
+    [string]$OfflineComponentZip
 )
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
@@ -22,6 +23,11 @@ try {
         $dest=Join-Path $stage $file
         New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $source $file) -Destination $dest -Recurse
+    }
+    if($OfflineComponentZip){
+        $expected='77397ac38d66f46383e48f08f35d5f9d37ec575c22069f62d6c600e73b4521ed'
+        if((Get-FileHash -LiteralPath $OfflineComponentZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected){throw 'Invalid offline component archive'}
+        Copy-Item -LiteralPath $OfflineComponentZip -Destination (Join-Path $stage 'app\resources\nap.zip') -Force
     }
     $runtime=Join-Path $stage 'runtime'
     New-Item -ItemType Directory -Path $runtime | Out-Null

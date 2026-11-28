@@ -113,3 +113,17 @@ html[data-theme=dark] {
   .memory-document textarea.memory-paragraph:focus {background:var(--inset);border-color:var(--accent)}
   dialog::backdrop {background:#070c09a8}
 }
+
+.qq-account-controls { margin-block: 12px; align-items: end; }
+.qq-account-label { min-width: 210px; margin: 0; }
+.emoji-ai-tools { margin-block: 14px; align-items: end; }
+.emoji-favorites-grid .emoji-picture img { object-fit: contain; }
+
+.function-search { position: relative; padding: 8px 0; }
+.function-search > label { display: block; font-size: .8rem; margin-bottom: 5px; }
+.function-search input { width: 100%; }
+#function-results { position: absolute; left: 0; bottom: 100%; width: max(100%, 210px); z-index: 10; padding: 4px; max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--panel, Canvas); color: var(--text, CanvasText); box-shadow: 0 8px 18px #0003; }
+#function-results button { border: 0; border-radius: 5px; width: 100%; padding: 6px 9px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+#function-results button:focus, #function-results button:hover { background: #2b8d7740; }
+#function-results small { display: block; opacity: .72; }
+.function-highlight { outline: 2px solid #278b76; outline-offset: 4px; border-radius: 4px; }

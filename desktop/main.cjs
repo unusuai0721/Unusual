@@ -23,13 +23,13 @@ async function api(route,body,timeout=10000){const r=await fetch(ORIGIN+route,{m
 async function startBackend(){await vacant(PORT);backend=child('runtime/node.exe',['--permission','--allow-fs-read='+ROOT,'--allow-fs-write='+ROOT,own('app/server.mjs')],'app','server.log');backend.once('exit',(code)=>{serverReady=false;if(!quitting){log('desktop.log','Backend exited '+code+'\n');dialog.showErrorBox('Unusual服务已停止','请退出后重新打开Unusual。详情见 data/server.log。');}});for(let i=0;i<100;i++){if(backend.exitCode!==null)throw new Error('本机服务启动失败，请查看 data/server.log');try{const h=await fetch(ORIGIN+'/health',{signal:AbortSignal.timeout(500)}).then(r=>r.json());const s=JSON.parse(fs.readFileSync(own('data/runtime.json'),'utf8'));if(h.app==='qiliao'&&h.pid===backend.pid&&s.pid===backend.pid){const r=await fetch(ORIGIN+'/api/session',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:s.adminToken})});backendCookie=r.headers.get('set-cookie').split(';')[0];serverReady=true;return s.url;}}catch{}await sleep(200);}throw new Error('启动超时，请查看 data/server.log');}
 const {createComponent,REL}=require('../app/lib/napcat-component.cjs');
 const component=createComponent({own,dir,fetchImpl:(url,opts)=>require('electron').net.fetch(url,opts)});
-async function startQQ(){
+async function startQQ(account){
   if(qqStarting||qq&&qq.exitCode===null&&qq.signalCode===null)return {ok:true};
   if(!component.installed())throw Error('请先导入 nap.zip');
   qqStarting=true;qqError='';
   try{
     await vacant(PORT+1);await vacant(PORT+2);
-    await api('/api/qq/prepare',{});
+    await api('/api/qq/prepare',{account});
     logSecrets=[JSON.parse(fs.readFileSync(own('data/napcat-managed.json'),'utf8')).webToken];
     const proc=child(REL+'/node.exe',[own('app/lib/napcat-launch.cjs')],REL,'qq-component.log');
     qq=proc;proc.on('exit',code=>{if(qq===proc)qq=null;if(code&&!quitting)qqError='QQ 组件已退出（'+code+'），请重试或查看组件日志。';});
@@ -50,7 +50,7 @@ async function stopQQ(persist=false){
   return {ok:true};
 }
 let qqOperation=Promise.resolve();
-function qqAction(fn){const job=qqOperation.catch(()=>{}).then(fn);qqOperation=job;return job;}
+function qqAction(fn){const job=qqOperation.catch(()=>{}).then(()=>fn());qqOperation=job;return job;}
 async function unbindQQ(){await stopQQ(true);const r=await api('/api/qq/unbind',{confirm:'UNBIND'},60000);return r.json();}
 function trusted(event){if(!win||event.sender!==win.webContents||event.senderFrame!==win.webContents.mainFrame||new URL(event.senderFrame.url).origin!==ORIGIN)throw new Error('无效窗口');}
 const updater=require('../app/lib/release-update.cjs').createUpdater({version:require('../package.json').version,own,dir,fetchImpl:(url,opts)=>require('electron').net.fetch(url,opts)});
@@ -76,7 +76,15 @@ function setupIPC(){
   }
   const updateActions={apply:applyUpdate,check:updater.check,download:updater.download,status:updater.status,folder:async()=>{const file=updater.status().file;if(file&&fs.existsSync(file))require('electron').shell.showItemInFolder(file);}};
   for(const [action,fn] of Object.entries(updateActions))ipcMain.handle('update:'+action,event=>{trusted(event);return fn();});
-for(const [name,fn] of Object.entries({'qq:start':()=>qqAction(startQQ),'qq:stop':()=>qqAction(()=>stopQQ(true)),'qq:unbind':()=>qqAction(unbindQQ),'desktop:status':()=>({desktop:true,component:component.status(),bundledQQ:fs.existsSync(own('app/resources/nap.zip')),qqRunning:!!qq&&qq.exitCode===null,qqStarting,qqError,backendReady:serverReady,version:app.getVersion(),memoryMB:Math.round(app.getAppMetrics().reduce((sum,p)=>sum+p.memory.workingSetSize,0)/1024)}),'desktop:quit':()=>{app.quit();return {ok:true};}}))ipcMain.handle(name,(event)=>{trusted(event);return fn();});}
+for(const [name,fn] of Object.entries({'qq:start':()=>qqAction(startQQ),'qq:switch':account=>qqAction(async()=>{
+  if(typeof account!=='string'||(account!==''&&!/^[1-9]\d{4,19}$/.test(account)))throw Error('无效 QQ 账号');
+  if(account){
+    const saved=JSON.parse(fs.readFileSync(own('data/napcat-managed.json'),'utf8'));
+    if(!saved.accounts?.some(item=>item.uin===account))throw Error('请先扫码添加这个账号');
+  }
+  await stopQQ();
+  return startQQ(account);
+}),'qq:stop':()=>qqAction(()=>stopQQ(true)),'qq:unbind':()=>qqAction(unbindQQ),'desktop:status':()=>({desktop:true,component:component.status(),bundledQQ:fs.existsSync(own('app/resources/nap.zip')),qqRunning:!!qq&&qq.exitCode===null,qqStarting,qqError,backendReady:serverReady,version:app.getVersion(),memoryMB:Math.round(app.getAppMetrics().reduce((sum,p)=>sum+p.memory.workingSetSize,0)/1024)}),'desktop:quit':()=>{app.quit();return {ok:true};}}))ipcMain.handle(name,(event,value)=>{trusted(event);return fn(value);});}
 function show(){if(!win||win.isDestroyed()||quitting)return;win.show();if(win.isMinimized())win.restore();win.focus();}
 async function createWindow(url){win=new BrowserWindow({title:'Unusual',icon:own('desktop/icon.ico'),width:1280,height:860,minWidth:950,minHeight:660,show:false,backgroundColor:'#f7f8f5',autoHideMenuBar:true,webPreferences:{preload:own('desktop/preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,backgroundThrottling:true,spellcheck:false}});Menu.setApplicationMenu(null);win.webContents.session.setPermissionRequestHandler((_w,_p,cb)=>cb(false));win.webContents.session.setPermissionCheckHandler(()=>false);win.webContents.session.on('will-download',event=>event.preventDefault());win.webContents.setWindowOpenHandler(({url})=>{try{const u=new URL(url);if(u.protocol==='https:'&&!u.username&&!u.password)require('electron').shell.openExternal(u.href);}catch{}return {action:'deny'};});win.webContents.on('will-navigate',(e,url)=>{if(new URL(url).origin!==ORIGIN)e.preventDefault();});win.webContents.on('will-attach-webview',event=>event.preventDefault());win.on('close',e=>{if(!quitting){e.preventDefault();win.hide();}});win.once('ready-to-show',show);win.webContents.on('render-process-gone',()=>{if(!quitting)dialog.showErrorBox('Unusual窗口异常','请通过托盘退出，再重新打开。聊天数据仍保存在软件目录。');});await win.loadURL(url);
 tray=new Tray(nativeImage.createFromPath(own('desktop/icon.ico')));tray.setToolTip('Unusual · 双击打开，右键退出');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开Unusual',click:show},{label:'退出（停止 QQ 和自动聊天）',click:()=>app.quit()}]));tray.on('double-click',show);

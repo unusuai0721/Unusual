@@ -237,3 +237,24 @@ test('manual group mentions are picked from the current group and all sent as re
   ]);
   assert.match(result.data.message.content,/\[艾特:111\]\n\[艾特:222\]\n你们好/);
 });
+
+test('AI emoji tagging uses the selected vision model, validates the output and accounts for tokens',async t=>{
+  let inputs=[];
+  const {call}=await fixture(t,{startEngine:false,adapterOverrides:{generate:async(provider,input)=>{
+    inputs.push([provider.id,input]);
+    return {text:'["拍手","赞同","开心"]',inputTokens:115,outputTokens:9};
+  }}});
+  const config=(await call('/api/config')).data;
+  config.providers[0].apiKey='local-test-key';
+  assert.equal((await call('/api/config',{method:'PUT',body:config})).status,200);
+  const data='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPYQAAAAASUVORK5CYII=';
+  assert.equal((await call('/api/emoji',{method:'POST',body:{name:'happy.png',data}})).status,201);
+  const body={name:'happy.png',providerId:config.providers[0].id,image:'data:image/png;base64,'+data};
+  assert.equal((await call('/api/emoji/tag',{method:'POST',body,auth:false})).status,401);
+  const tagged=await call('/api/emoji/tag',{method:'POST',body});
+  assert.equal(tagged.status,200);
+  assert.deepEqual(tagged.data.tags,['拍手','赞同','开心']);
+  assert.deepEqual(inputs[0][1].images,[body.image]);
+  assert.equal((await call('/api/status')).data.summary.todayUsage.totalTokens,124);
+  assert.equal((await call('/api/emoji')).data.items[0].tags[0],'拍手');
+});

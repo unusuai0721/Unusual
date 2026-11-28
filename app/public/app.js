@@ -17,12 +17,13 @@ themeControl.addEventListener('click',()=>{
 
 const ContextUI={id:'',data:null};
 function sessionLabel(g){return (g.id.startsWith('private:')?'私聊 · ':'群聊 · ')+g.name;}
-function privateSettings(g,p){if(!g.id.startsWith('private:'))return '';const choices=S.config.groups.filter(x=>!x.id.startsWith('private:')&&x.channel!=='official');return '<section class="panel section-gap"><h3>跨会话权限</h3><p class="field-help">仅选中的目标群可接收此好友的明确转达或共享记忆。默认不授权；普通私聊记录永不拼接到群上下文。</p>'+['relayTargets','sharedTargets'].map(key=>'<h4>'+(key==='relayTargets'?'允许转达的群':'允许共享记忆的群')+'</h4>'+choices.map(t=>'<label class="checkline"><input type="checkbox" data-cross-target="'+key+'" data-config-path="'+p+'" data-target-id="'+esc(t.id)+'" '+((g[key]||[]).includes(t.id)?'checked':'')+'>'+esc(t.name)+' · '+esc(t.id)+'</label>').join('')).join('')+'<p class="field-help">示例：去群123456 @987654 说：你好。／去群123456 艾特昵称说句话。／记住群123456：小王是个帅哥。只想在私聊记住则说“记住：…”；只授权一个共享群时，“群里小王是个帅哥”会记到那个群，否则仅记在当前私聊。</p></section>';}
+function privateSettings(g,p){if(!g.id.startsWith('private:'))return '';const choices=S.config.groups.filter(x=>!x.id.startsWith('private:')&&x.channel!=='official'&&(!x.accountUin||x.accountUin===g.accountUin));return '<section class="panel section-gap"><h3>跨会话权限</h3><p class="field-help">仅选中的目标群可接收此好友的明确转达或共享记忆。默认不授权；普通私聊记录永不拼接到群上下文。</p>'+['relayTargets','sharedTargets'].map(key=>'<h4>'+(key==='relayTargets'?'允许转达的群':'允许共享记忆的群')+'</h4>'+choices.map(t=>'<label class="checkline"><input type="checkbox" data-cross-target="'+key+'" data-config-path="'+p+'" data-target-id="'+esc(t.id)+'" '+((g[key]||[]).includes(t.id)?'checked':'')+'>'+esc(t.name)+' · '+esc(t.id)+'</label>').join('')).join('')+'<p class="field-help">示例：去群123456 @987654 说：你好。／去群123456 艾特昵称说句话。／记住群123456：小王是个帅哥。只想在私聊记住则说“记住：…”；只授权一个共享群时，“群里小王是个帅哥”会记到那个群，否则仅记在当前私聊。</p></section>';}
 async function addFriend(){
  if(!await saveConfig({quiet:true}))return;
  const result=await request('/api/qq/friends');const friends=result.friends.filter(f=>/^[1-9]\d{0,19}$/.test(f.user_id));
  if(!friends.length)throw new Error('未读取到好友，请先登录 QQ 并确认已互加好友。');
- const answer=await ask({title:'添加好友会话',description:'仅添加勾选的好友；不会自动通过陌生人申请或启用所有好友。',fields:'<div class="group-picker">'+friends.map(f=>'<label class="checkline"><input type="checkbox" name="f_'+f.user_id+'"><span>'+esc(f.name)+'<small> · '+f.user_id+'</small></span></label>').join('')+'</div>',confirm:'添加所选好友'});if(!answer)return;
+ const eligible=friends.filter(f=>!S.config.groups.some(g=>g.id==='private:'+f.user_id&&g.accountUin&&g.accountUin!==String(S.qq?.info?.uin||S.config.bot.selfId)));if(!eligible.length)throw Error('当前没有可添加的好友会话');
+ const answer=await ask({title:'添加好友会话',description:'仅添加勾选的好友；不会自动通过陌生人申请或启用所有好友。',fields:'<div class="group-picker">'+eligible.map(f=>'<label class="checkline"><input type="checkbox" name="f_'+f.user_id+'"><span>'+esc(f.name)+'<small> · '+f.user_id+'</small></span></label>').join('')+'</div>',confirm:'添加所选好友'});if(!answer)return;
  for(const key of Object.keys(answer).filter(k=>k.startsWith('f_'))){const uid=key.slice(2),remote=friends.find(f=>f.user_id===uid);if(!remote)continue;const id='private:'+uid;if(!S.config.groups.some(g=>g.id===id)){const g={...newGroup(id,remote.name),replyMode:'all',replyProbability:1,cooldownSec:3,debounceSec:2,quietStart:'00:00',quietEnd:'00:00',maxRepliesPerHour:500,voiceMode:'auto',dynamicVoiceTone:true,visionEnabled:true,emojiProbability:35,quoteReply:true,allowMention:false,allowPoke:true,pokeIntervalSec:300,relayTargets:[],sharedTargets:[],enabled:true};S.config.groups.push(g);}S.groupId=id;}
  markDirty();if(await saveConfig({quiet:true})){await navigate('groups');toast('好友会话已添加；请按需设置跨会话权限。');}
 }
@@ -121,18 +122,18 @@ function groupName(groupId){return S.config.groups.find(g=>g.id===groupId)?.name
 function safeUrl(value){try{const url=new URL(value,location.origin);return ['http:','https:'].includes(url.protocol)?esc(url.href):'#';}catch{return '#';}}
 
 function shell(){
-  $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark">✦</div><div class="brand-copy"><div class="brand-name">Unusual</div><div class="brand-caption">UNUSUAL COMPANION</div></div></div><nav aria-label="主导航">${pages.filter(p=>!['activity','providers','tools','api','settings','logs','guide','backups','official','contexts','updates'].includes(p[0])).map(([key,label,ico,section])=>`${section?`<div class="nav-label">${section}</div>`:''}<button class="nav-item" data-page="${key}" title="${label}">${icon(ico)}<span>${label}</span></button>`).join('')}<button class="nav-item" data-action="open-settings">${icon('settings')}<span>设置</span></button></nav><div class="side-bottom"><div class="local-badge">运行在你的电脑上</div><div class="side-note">本地存储 · 配置与记录保存在本机</div></div></aside><main class="workspace"><header class="topbar"><div class="breadcrumb">我的工作空间 <span>/</span> <strong id="breadcrumb-title">总览</strong></div><div class="top-actions"><span id="top-status" class="top-state"><i class="dot"></i>本地服务在线</span><span id="save-state" class="save-state"></span><button id="save-config" class="button small" data-action="save"></button></div></header><div id="content" class="content"></div></main></div>`;
+  $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark">✦</div><div class="brand-copy"><div class="brand-name">Unusual</div><div class="brand-caption">UNUSUAL COMPANION</div></div></div><nav aria-label="主导航">${pages.filter(p=>!['activity','providers','tools','api','settings','logs','guide','backups','official','contexts','updates'].includes(p[0])).map(([key,label,ico,section])=>`${section?`<div class="nav-label">${section}</div>`:''}<button class="nav-item" data-page="${key}" title="${label}">${icon(ico)}<span>${label}</span></button>`).join('')}<button class="nav-item" data-action="open-settings">${icon('settings')}<span>设置</span></button></nav><div class="function-search"><label for="function-search">搜索功能</label><input id="function-search" type="search" placeholder="搜索功能和设置" autocomplete="off" aria-controls="function-results"><div id="function-results" hidden></div></div><div class="side-bottom"><div class="local-badge">运行在你的电脑上</div><div class="side-note">本地存储 · 配置与记录保存在本机</div></div></aside><main class="workspace"><header class="topbar"><div class="breadcrumb">我的工作空间 <span>/</span> <strong id="breadcrumb-title">总览</strong></div><div class="top-actions"><span id="top-status" class="top-state"><i class="dot"></i>本地服务在线</span><span id="save-state" class="save-state"></span><button id="save-config" class="button small" data-action="save"></button></div></header><div id="content" class="content"></div></main></div>`;
   renderPage();renderSaveState();updateStatusPill();
 }
+function pageRenderers(){return {moments:momentsPage,setup,guide,overview,activity:activityPage,memewiki:memePage,preview,groups,official:officialPage,personas,providers,history:historyPage,contexts,backups:backupPage,emoji,tools:toolbox,voice:voicePage,api:apiPage,settings,updates:updatesPage,logs};}
 function renderPage(){
   $$('.nav-item').forEach(item=>item.classList.toggle('active',item.dataset.page===S.page));
   $('#breadcrumb-title').textContent=pages.find(page=>page[0]===S.page)?.[1]||'';
-  const renderers={moments:momentsPage,setup,guide,overview,activity:activityPage,memewiki:memePage,preview,groups,official:officialPage,personas,providers,history:historyPage,contexts,backups:backupPage,emoji,tools:toolbox,voice:voicePage,api:apiPage,settings,updates:updatesPage,logs};
-  $('#content').innerHTML=renderers[S.page]();if(S.page==='history')$('#content').insertAdjacentHTML('afterbegin','<div class="toolbar">'+button('查看本轮上下文','navigate','clock','secondary','data-target="contexts"')+'</div>');
+  $('#content').innerHTML=pageRenderers()[S.page]();if(S.page==='history')$('#content').insertAdjacentHTML('afterbegin','<div class="toolbar">'+button('查看本轮上下文','navigate','clock','secondary','data-target="contexts"')+'</div>');
   if(S.page==='preview')scrollChat();
   if(S.page==='activity'){const chart=$('.usage-chart');if(chart)chart.scrollLeft=chart.scrollWidth;}
 }
-async function navigate(page){S.page=page;renderPage();try{if(page==='moments'){momentsState=await request('/api/moments');if(S.page===page)renderPage();}if(page==='providers')await loadProviderModels();if(page==='memewiki')await loadMeme();if(page==='activity')await loadActivity();if(page==='voice'){await loadVoiceLibrary();if(S.page==='voice')renderPage();}if(page==='official')await refreshOfficial();if(page==='setup'||page==='groups')await refreshQQ();if(page==='history')await loadHistory();if(page==='contexts')await loadContexts();if(page==='backups')await loadBackups();if(page==='personas'){await loadLearning();await loadPersonality();await loadContexts();}if(page==='emoji')await loadEmoji();if(page==='groups'){await loadBudgetEstimate();await loadEmoji();if(S.page==='groups')renderPage();}if(page==='logs')await loadLogs();}catch(error){toast(error.message,true);}}
+async function navigate(page){S.page=page;functionIndex=null;renderPage();try{if(page==='moments'){momentsState=await request('/api/moments');if(S.page===page)renderPage();}if(page==='providers')await loadProviderModels();if(page==='memewiki')await loadMeme();if(page==='activity')await loadActivity();if(page==='voice'){await loadVoiceLibrary();if(S.page==='voice')renderPage();}if(page==='official')await refreshOfficial();if(page==='setup'||page==='groups')await refreshQQ();if(page==='history')await loadHistory();if(page==='contexts')await loadContexts();if(page==='backups')await loadBackups();if(page==='personas'){await loadLearning();await loadPersonality();await loadContexts();}if(page==='emoji')await loadEmoji();if(page==='groups'){await loadBudgetEstimate();await loadEmoji();if(S.page==='groups')renderPage();}if(page==='logs')await loadLogs();}catch(error){toast(error.message,true);}}
 function updateStatusPill(){const el=$('#top-status');if(!el)return;el.className=`top-state${S.pollError?' offline':''}`;el.innerHTML=`<i class="dot"></i>${S.pollError?'服务暂时不可用':'本地服务在线'}`;}
 const replyReasons={observing:'这条在和其他群友说话，已跳过',paused:'自动聊天已暂停',group_disabled:'本群未启用',qq_offline:'本群 QQ 连接离线',quiet_hours:'处于安静时段',cooldown:'回复冷却中',hourly_limit:'达到每小时发送上限',not_triggered:'未命中关键词或接话概率',waiting_cooldown:'已排队，冷却结束后回复',scheduled:'已收到，等待合并消息',generating:'正在生成回复',sent:'已成功发送',context_reset:'已重新应用人设',queue_expired:'等待超过 5 分钟，已取消旧回复',daily_budget:'今日剩余 Token 预算不足',settings_changed:'生成时设置变化，已取消',empty_response:'模型没有返回可发送内容',persona_too_large:'人设超过单次输入预算'};
 function hourlyUsage(groupId){const st=S.status.engine?.groups?.find(g=>g.id===groupId);return st?'最近 60 分钟：已回复 '+number(st.repliesThisHour)+' / '+number(st.hourlyLimit)+' 条':'最近 60 分钟：等待统计';}
@@ -154,25 +155,43 @@ function preview(){
   const c=S.config,pid=S.previewPersona||c.defaultPersonaId,provider=S.previewProvider||c.defaultProviderId,persona=c.personas.find(item=>item.id===pid);
   return `${heading('CONVERSATION STUDIO','对话预览','先聊一聊，找到你喜欢的语气。这里的对话只发生在本地预览中。')}
   <div class="chat-layout"><section class="panel chat-panel"><div class="chat-top"><div class="chat-persona"><div class="entity-icon">✦</div><div><h3>${esc(persona?.name||'未选择人设')}</h3><small>独立预览会话 · 不发送至 QQ</small></div></div><div class="inline-actions">${button('重新应用提示词','reset-preview','refresh','ghost small')}${button('新对话','new-chat','plus','ghost small')}</div></div><div id="chat-messages" class="chat-messages">${chatMessages()}</div><div class="composer"><textarea id="preview-message" placeholder="和它打个招呼，或试试一个群聊话题…" aria-label="预览消息" ${S.previewBusy?'disabled':''}>${esc(S.previewDraft)}</textarea><div class="composer-footer"><span>Ctrl + Enter 发送</span>${button(S.previewBusy?'正在思考…':'发送消息','preview-send','send','',S.previewBusy?'disabled':'')}</div></div></section>
-  <aside class="chat-sidebar"><div class="panel">${panelHead('这次和谁聊天')}<label class="field"><span>人设</span><select id="preview-persona">${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===pid?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label><label class="field"><span>模型接口</span><select id="preview-provider">${c.providers.map(item=>`<option value="${esc(item.id)}" ${item.id===provider?'selected':''}>${esc(item.name)}${item.enabled?'':'（已停用）'}</option>`).join('')}</select></label><label class="checkline"><input type="checkbox" id="preview-search" ${S.previewSearch?'checked':''}>允许本次联网搜索</label><p class="field-help">需先在「联网与语音」配置搜索接口。</p><div class="divider"></div><div class="muted">${esc(persona?.description||'在「人设管理」中写下性格与对话习惯。')}</div></div><div class="panel"><h3>上下文预算</h3><p class="field-help">默认只携带近期对话，并限制单次输出。可以在「设置与用量」调整上下文与每日额度。</p><div class="status-row"><span>上下文消息</span><span>${c.budget.contextMessages} 条</span></div><div class="status-row"><span>单次输出上限</span><span>${number(c.budget.maxOutputTokens)} Token</span></div></div></aside></div>`;
+  <aside class="chat-sidebar"><div class="panel">${panelHead('这次和谁聊天')}<label class="field"><span>人设</span><select id="preview-persona">${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===pid?'selected':''}>${esc(item.favorite?'QQ 收藏 · '+(item.description||'未添加描述'):item.name)}</option>`).join('')}</select></label><label class="field"><span>模型接口</span><select id="preview-provider">${c.providers.map(item=>`<option value="${esc(item.id)}" ${item.id===provider?'selected':''}>${esc(item.name)}${item.enabled?'':'（已停用）'}</option>`).join('')}</select></label><label class="checkline"><input type="checkbox" id="preview-search" ${S.previewSearch?'checked':''}>允许本次联网搜索</label><p class="field-help">需先在「联网与语音」配置搜索接口。</p><div class="divider"></div><div class="muted">${esc(persona?.description||'在「人设管理」中写下性格与对话习惯。')}</div></div><div class="panel"><h3>上下文预算</h3><p class="field-help">默认只携带近期对话，并限制单次输出。可以在「设置与用量」调整上下文与每日额度。</p><div class="status-row"><span>上下文消息</span><span>${c.budget.contextMessages} 条</span></div><div class="status-row"><span>单次输出上限</span><span>${number(c.budget.maxOutputTokens)} Token</span></div></div></aside></div>`;
 }
 function chatMessages(){return S.chat.length?S.chat.map(message=>`<div class="message ${message.role} ${message.error?'error':''}"><div class="avatar">${message.role==='user'?'你':'✦'}</div><div><div class="bubble">${esc(message.content)}</div>${message.sources?.length?`<div class="source-links">${message.sources.map((source,i)=>`<a href="${safeUrl(source.url)}" target="_blank" rel="noopener noreferrer">${i+1}. ${esc(source.title||source.url)}</a>`).join('')}</div>`:''}<div class="message-meta">${esc(shortTime(message.at))}${message.usage?` · ${number(message.usage.inputTokens||0)} 输入 / ${number(message.usage.outputTokens||0)} 输出`:''}</div></div></div>`).join(''):empty('从一句「你好」开始','在发送到群聊之前，试试人设、调整语气，看看它会如何回应。','chat');}
 function scrollChat(){const box=$('#chat-messages');if(box)box.scrollTop=box.scrollHeight;}
 function groups(){
-  const c=S.config,st=S.status;if(!c.groups.some(g=>g.id===S.groupId))S.groupId=c.groups[0]?.id;const index=c.groups.findIndex(g=>g.id===S.groupId),g=c.groups[index],p=`groups.${index}`;
+  const c=S.config,st=S.status,available=c.groups.filter(g=>g.channel==='official'||!g.accountUin||g.accountUin===String(S.qq?.info?.uin||c.bot.selfId));if(!available.some(g=>g.id===S.groupId))S.groupId=available[0]?.id;const index=c.groups.findIndex(g=>g.id===S.groupId),g=c.groups[index],p=`groups.${index}`;
   return `${heading('QQ CONNECTION','QQ 会话','选择群聊或好友，分别设置人设、回复节奏和媒体功能。',button('选择聊天的群','import-groups','users','')+button('添加好友','add-friend','users','secondary'))}
-  <div class="section-gap editor-layout session-editor"><section class="panel entity-list">${c.groups.map(group=>`<button class="entity ${group.id===S.groupId?'active':''}" data-action="select-group" data-id="${esc(group.id)}"><div class="entity-icon">${icon('users')}</div><div class="entity-copy"><strong>${esc(sessionLabel(group))}</strong><small>${group.channel==='official'?'官方机器人':'个人 QQ'} · ${esc(c.personas.find(p=>p.id===group.personaId)?.name||'未指定')} · ${group.enabled?'已启用':'已暂停'}</small></div></button>`).join('')}${button('添加一个群','add-group','plus','ghost entity-add')}</section><section class="panel">${g?groupEditor(g,p):empty('添加你的第一个会话','添加群号，或点击“添加好友”选择已登录 QQ 的好友。只有添加并启用的会话才会自动回复。','users',button('添加群聊','add-group','plus',''))}</section></div>`;
+${qqAccountControls()}
+  <div class="section-gap editor-layout session-editor"><section class="panel entity-list">${available.map(group=>`<button class="entity ${group.id===S.groupId?'active':''}" data-action="select-group" data-id="${esc(group.id)}"><div class="entity-icon">${icon('users')}</div><div class="entity-copy"><strong>${esc(sessionLabel(group))}</strong><small>${group.channel==='official'?'官方机器人':'个人 QQ'} · ${esc(c.personas.find(p=>p.id===group.personaId)?.name||'未指定')} · ${group.enabled?'已启用':'已暂停'}</small></div></button>`).join('')}${button('添加一个群','add-group','plus','ghost entity-add')}</section><section class="panel">${g?groupEditor(g,p):empty('添加你的第一个会话','添加群号，或点击“添加好友”选择已登录 QQ 的好友。只有添加并启用的会话才会自动回复。','users',button('添加群聊','add-group','plus',''))}</section></div>`;
+}
+function qqAccountControls(allowAdd=false){
+  if(!window.qiliaoDesktop?.switchQQ||!S.desktop?.component?.installed)return '';
+  const accounts=S.qq?.accounts||[];
+  const active=String(S.qq?.info?.uin||'');
+  const options=accounts.map(account=>'<option value="'+esc(account.uin)+'" '+(account.uin===active?'selected':'')+'>'+esc(account.nickname||'QQ')+' · '+esc(account.uin)+'</option>').join('');
+  const picker=accounts.length>1?'<label class="field qq-account-label"><span>当前 QQ 账号</span><select id="qq-account-target"><option value="" disabled '+(!active?'selected':'')+'>选择已登录的账号</option>'+options+'</select></label>'+button('切换账号','qq-switch','users','secondary'):'';
+  const add=allowAdd||accounts.length?button('扫码添加账号','qq-add-account','plus','secondary'):'';
+  return picker||add?'<div class="toolbar qq-account-controls">'+picker+add+'</div>':'';
+}
+
+function replyBatchSettings(g,p){
+  const limit=g.maxReplyMessages??3;
+  return '<h3>消息发送</h3>'+toggle('允许一次回复发送多条',p+'.multiReply','模型可以把同一轮拆成多条，后续触发的消息会按顺序排队。')
+    +'<div id="reply-batch-options" '+(g.multiReply?'':'hidden')+'><label class="field"><span>单轮最多发送 <output>'+limit+'</output> 条</span><input id="max-reply-messages" data-bind="'+p+'.maxReplyMessages" type="range" min="1" max="10" value="'+limit+'"></label></div>'
+    +toggle('每句话单独发送',p+'.sentenceSplit','按句末标点和换行拆成独立 QQ 消息。仅开启此项时，每轮最多 10 条；两项都开时以滑条为准。')
+    +'<div class="divider"></div>';
 }
 function groupTurnSettings(g,p){
   if(g.id.startsWith('private:'))return '';
   const percent=g.turnCheckPercent??100;
-  return '<h3>群聊接话</h3>'+toggle('判断群友在和谁说话',p+'.turnCheckEnabled','内测功能，默认关闭。')
+  return '<h3>群聊接话</h3>'+toggle('判断群友在和谁说话',p+'.turnCheckEnabled','内测功能，默认关闭。触发回复后，判断是否该以第三者身份接话。')
     +'<div id="turn-check-warning" '+(g.turnCheckEnabled?'':'hidden')+'>'+notice('此功能还在内测阶段，判断不稳定，暂时不建议使用。','warning')+'</div>'
-    +'<label class="field"><span>模糊消息使用上下文判断的概率 <output>'+percent+'%</output></span><input type="range" min="0" max="100" step="1" data-bind="'+p+'.turnCheckPercent" value="'+percent+'"><small>仅在上方开关开启时生效。0% 跳过模糊判断，按原接话条件回答；100% 每次都判断。明确指向其他成员的消息单独处理。</small></label>'
+    +'<label class="field"><span>模糊消息使用上下文判断的概率 <output>'+percent+'%</output></span><input type="range" min="0" max="100" step="1" data-bind="'+p+'.turnCheckPercent" value="'+percent+'"><small>仅开关开启时生效。已触发回复的消息如果是在对别的群友说，会以第三者身份接话。</small></label>'
     +field('自动回复内容',p+'.reactionStyle',{options:[['normal','正常回答，表情可配文字'],['allow','允许单独发表情包或颜文字'],['only','仅发表情包或颜文字']],hint:'独立于判断概率和文字配图概率。启用「仅发」后，命中回复条件就直接发表情，无需调用聊天模型；没有可用图片时发颜文字。'})
     +'<div class="divider"></div>';
 }
-function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??35}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" value="${g.emojiProbability??35}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${toggle('允许自主引用回复',`${p}.quoteReply`,'引用当前会话近期的真实消息。')}${toggle('允许自主 @ 群成员',`${p}.allowMention`,'仅限当前会话近期发言成员，不支持 @ 全体。')}${toggle('允许自主戳一戳',`${p}.allowPoke`,'仅限当前会话近期发言成员，每次回复最多一次。')}${field('戳一戳最短间隔（秒）',`${p}.pokeIntervalSec`,{type:'number',min:60,max:86400})}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'利用同一次聊天模型请求生成语气，不额外调用一次模型；不能感知麦克风或房间环境。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'每次先从本地梗库随机选一条，再结合上面的主动聊天引导生成。每个会话避开最近成功发送的20个梗；库太小时允许复用。需要启用梗百科，不依赖自动思考梗开关，不额外调用模型。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${S.emoji.map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
+function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??35}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" value="${g.emojiProbability??35}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${toggle('允许自主引用回复',`${p}.quoteReply`,'引用当前会话近期的真实消息。')}${toggle('允许自主 @ 群成员',`${p}.allowMention`,'仅限当前会话近期发言成员，不支持 @ 全体。')}${toggle('允许自主戳一戳',`${p}.allowPoke`,'仅限当前会话近期发言成员，每次回复最多一次。')}${field('戳一戳最短间隔（秒）',`${p}.pokeIntervalSec`,{type:'number',min:60,max:86400})}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'利用同一次聊天模型请求生成语气，不额外调用一次模型；不能感知麦克风或房间环境。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'每次先从本地梗库随机选一条，再结合上面的主动聊天引导生成。每个会话避开最近成功发送的20个梗；库太小时允许复用。需要启用梗百科，不依赖自动思考梗开关，不额外调用模型。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
 function personas(){
   const c=S.config;if(!c.personas.some(p=>p.id===S.personaId))S.personaId=c.personas[0]?.id;const index=c.personas.findIndex(p=>p.id===S.personaId),p=`personas.${index}`,persona=c.personas[index];
   return `${heading('PERSONALITY LIBRARY','人设管理','为不同的群创造不同的陪伴。人设会用于群聊、对话预览和对外 API。',button('新建人设','add-persona','plus','')+starterButton('personas'))}<div class="editor-layout"><section class="panel entity-list">${c.personas.map(item=>`<button class="entity ${item.id===S.personaId?'active':''}" data-action="select-persona" data-id="${esc(item.id)}"><div class="entity-icon">${esc(item.name.charAt(0)||'✦')}</div><div class="entity-copy"><strong>${esc(item.name)}</strong><small>${item.id===c.defaultPersonaId?'默认人设':esc(item.description||item.id)}</small></div></button>`).join('')}${button('新建人设','add-persona','plus','ghost entity-add')}</section><section class="panel">${persona?`${panelHead('人设详情','修改后点击右上角保存设置。',`<div class="inline-actions">${button('复制','duplicate-persona','copy','ghost small')}${button('删除','delete-persona','trash','ghost small')}</div>`)}<div class="form-grid">${field('名字',`${p}.name`)}<div class="field"><span>人设 ID</span><input value="${esc(persona.id)}" readonly><small>对外 API 可通过此 ID 指定人设。</small></div>${field('一句话介绍',`${p}.description`,{wide:true,placeholder:'例如：温柔但有主见，偶尔说点冷笑话。'})}${field('人设提示词',`${p}.prompt`,{type:'textarea',wide:true,cls:'prompt',placeholder:'写下它的性格、说话方式、偏好，以及你希望它记住的约定。',hint:'写清楚语气、关系与回复长度，通常比堆叠规则更省 Token。'})}${field('注入方式',`${p}.injectionMode`,{options:[['legacy','沿用旧规则 · 人设约 1–2 倍'],['single','前置一次 · 人设 1 倍（省用量）'],['double','前后各一次 · 人设约 2 倍（加强提醒）'],['tail','仅后置人设 · 约 1 倍'],['reminder','前置＋末尾简短提醒 · 1 倍＋少量提醒']],wide:true,hint:'倍数仅指基础人设文本；聊天记录、记忆和回复不翻倍。前后注入在同一次请求内完成，不是调用两次模型。仅后置：完整人设放在历史后；简短提醒：末尾重申遵守前文，不重复全文。Gemini 会将 system 消息合并，不能保证人设位于历史后。旧规则：新上下文后使用前后两份。'})}<div class="field wide" id="persona-token-summary">${personaTokenSummary(persona)}</div><h3>可塑性记忆</h3>${variablePersona(persona.id)}${variablePersonality(persona.id)}${legacyPersonality()}${field('表达温度',`${p}.temperature`,{type:'number',min:0,max:2,step:.1,hint:'通常 0.6–1.0 比较自然。不同模型支持范围可能不同。'})}<div class="field"><span>默认人设</span><select data-bind="defaultPersonaId"><option value="">不使用人设</option>${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===c.defaultPersonaId?'selected':''}>${esc(item.name)}</option>`).join('')}</select><small>新群与未指定人设的 API 请求默认使用。</small></div></div>${notice('人设只用于生成聊天内容。模型只能使用已开放的固定聊天功能和只读梗库查询，不能运行命令或任意读写电脑文件。')}`:empty('还没有人设','新建一个人设，写下它的名字与性格。','persona')}</section></div>`;
@@ -232,15 +251,67 @@ async function promptStarterOffers(){
   }catch(error){toast(error.message,true);}
 }
 function bundlePrompt(){return starterButton('emoji');}
+function emojiAITools(){
+  const providers=S.config.providers.filter(item=>item.enabled&&item.apiKey);
+  const selected=EmojiUI.providerId||S.config.defaultProviderId;
+  const options=providers.map(item=>'<option value="'+esc(item.id)+'" '+(selected===item.id?'selected':'')+'>'+esc(item.name+' · '+item.model)+'</option>').join('');
+  return '<div class="toolbar emoji-ai-tools"><label class="field"><span>表情识图模型</span><select id="emoji-tag-provider">'+options+'</select></label>'
+    +button('自动给未标注表情打标签','emoji-auto-tags','bolt','secondary',providers.length?'':'disabled')+'</div>'
+    +'<p class="field-help">使用支持图片的模型。每次最多处理 10 张未标注图片，识别会调用你选择的 API。动图取静态画面，标签可再编辑。</p>';
+}
+function favoriteEmojiGrid(){
+  const items=EmojiUI.favorites;
+  if(!items.length)return '<p class="field-help">连接个人 QQ 后，点击同步读取该账号收藏。</p>';
+  return '<div class="emoji-grid emoji-favorites-grid">'+items.map((item,index)=>
+    '<article class="emoji-card"><div class="emoji-picture"><img loading="lazy" src="'+safeUrl(item.url)+'" alt="QQ 收藏表情"></div>'
+    +'<label class="field"><span>收藏描述</span><input id="favorite-description-'+index+'" maxlength="120" value="'+esc(item.description)+'" placeholder="例如：捂脸，尴尬时使用"></label>'
+    +(item.originalDescription?'<small>QQ 原描述：'+esc(item.originalDescription)+'</small>':'')
+    +button('保存描述','favorite-save-description','check','ghost small','data-index="'+index+'"')+'</article>').join('')+'</div>';
+}
+async function applyEmojiTags(items){
+  if(EmojiUI.tagging)return;
+  if(!await saveConfig({quiet:true}))return;
+  const providerId=$('#emoji-tag-provider')?.value;
+  if(!providerId)throw Error('先在「模型与 API」配置一个支持图片的模型');
+  if(!items.length)throw Error('当前没有待识别的表情');
+  EmojiUI.tagging=true;
+  let tagged=0;
+  const errors=[];
+  try{
+    for(const item of items){
+      if(EmojiUI.drafts.has(item.name)){errors.push(item.name+' 有未保存的手动标签');continue;}
+      try{
+        const picture=new Image();
+        picture.src=item.url;
+        await picture.decode();
+        const scale=Math.min(1,768/Math.max(picture.naturalWidth,picture.naturalHeight));
+        const canvas=document.createElement('canvas');
+        canvas.width=Math.max(1,Math.round(picture.naturalWidth*scale));
+        canvas.height=Math.max(1,Math.round(picture.naturalHeight*scale));
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(picture,0,0,canvas.width,canvas.height);
+        await request('/api/emoji/tag',{method:'POST',body:{name:item.name,providerId,image:canvas.toDataURL('image/jpeg',0.86)}});
+        tagged++;
+      }catch(error){
+        errors.push(error.message);
+        if(!tagged)break;
+      }
+    }
+    await loadEmoji();
+    await refreshStatus();
+    toast('已标注 '+tagged+' 张'+(errors.length?' · '+errors[0]:''),errors.length>0);
+  }finally{EmojiUI.tagging=false;}
+}
 function emoji(){
-  return `${heading('EXPRESSION COLLECTION','表情包管理','将喜欢的表情放进Unusual的文件夹。添加标签，帮助它挑选合适的表达。',button('刷新','emoji-refresh','refresh','secondary'))}<section class="panel"><div id="bundle-prompt">${bundlePrompt()}</div><div class="dropzone" id="emoji-drop">${icon('upload')}<div><h3>拖入表情包，或选择图片</h3><p>PNG / JPG / GIF / WebP · 单张最多 5 MB · 支持多选</p></div>${button('选择图片','emoji-upload','plus','')}<input id="emoji-files" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden></div>${emojiFilters()}<div id="emoji-grid">${emojiGrid()}</div></section>`;
+  return `${heading('EXPRESSION COLLECTION','表情包管理','将喜欢的表情放进Unusual的文件夹。添加标签，帮助它挑选合适的表达。',button('刷新','emoji-refresh','refresh','secondary'))}<section class="panel"><div id="bundle-prompt">${bundlePrompt()}</div><div class="dropzone" id="emoji-drop">${icon('upload')}<div><h3>拖入表情包，或选择图片</h3><p>PNG / JPG / GIF / WebP · 单张最多 5 MB · 支持多选</p></div>${button('选择图片','emoji-upload','plus','')}<input id="emoji-files" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden></div>${emojiAITools()}${emojiFilters()}<div id="emoji-grid">${emojiGrid()}</div></section><section id="qq-favorite-emojis" class="panel section-gap">${panelHead('QQ 收藏表情','使用 QQ 自带描述或手动补充。只有带描述的收藏才会进入模型候选。',button('同步 QQ 收藏','emoji-sync-favorites','refresh','secondary'))}<div id="qq-favorite-grid">${favoriteEmojiGrid()}</div></section>`;
 }
 function emojiGrid(){
  const words=EmojiUI.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
  const items=S.emoji.map((item,i)=>({item,i})).filter(({item})=>(!EmojiUI.untagged||!item.tags?.length)&&words.every(word=>(item.name+' '+(item.tags||[]).join(' ')).toLowerCase().includes(word)));
  const count='<p class="field-help">显示 '+items.length+' / '+S.emoji.length+' 张 · '+EmojiUI.drafts.size+' 张标签尚未保存</p>';
  if(!items.length)return count+empty(S.emoji.length?'没有匹配的表情':'表情库还是空的',S.emoji.length?'试试文件名或标签，也可以清除筛选。':'上传表情并填写标签，帮助模型理解什么时候发送。','smile');
- return count+'<div class="emoji-grid">'+items.map(({item,i})=>'<article class="emoji-card"><div class="emoji-picture"><img src="'+safeUrl(item.url)+'" alt="'+esc(item.name)+'" loading="lazy"></div><div class="emoji-name" title="'+esc(item.name)+'">'+esc(item.name)+'</div><input id="emoji-tags-'+i+'" value="'+esc(EmojiUI.drafts.get(item.name)??(item.tags||[]).join('，'))+'" placeholder="开心，赞同，可爱" aria-label="'+esc(item.name)+' 的标签"><div class="emoji-actions">'+button('保存标签','emoji-tags','check','ghost small','data-index="'+i+'"')+button('删除','emoji-delete','trash','ghost small','data-index="'+i+'"')+'</div></article>').join('')+'</div>';
+ return count+'<div class="emoji-grid">'+items.map(({item,i})=>'<article class="emoji-card"><div class="emoji-picture"><img src="'+safeUrl(item.url)+'" alt="'+esc(item.name)+'" loading="lazy"></div><div class="emoji-name" title="'+esc(item.name)+'">'+esc(item.name)+'</div><input id="emoji-tags-'+i+'" value="'+esc(EmojiUI.drafts.get(item.name)??(item.tags||[]).join('，'))+'" placeholder="开心，赞同，可爱" aria-label="'+esc(item.name)+' 的标签"><div class="emoji-actions">'+button('保存标签','emoji-tags','check','ghost small','data-index="'+i+'"')+button('AI 打标签','emoji-auto-tag','bolt','ghost small','data-index="'+i+'"')+button('删除','emoji-delete','trash','ghost small','data-index="'+i+'"')+'</div></article>').join('')+'</div>';
 }
 function toolbox(){
   return `${heading('EXTEND THE CONVERSATION','联网搜索','按需接入搜索与语音服务。只有触发搜索或发送语音时，才调用对应接口。')}<div class="settings-columns"><section class="panel">${panelHead('联网搜索','支持 Tavily 与自建 SearXNG。')}${toggle('允许联网搜索','search.enabled','触发词或预览/API 的 search 参数可请求搜索。')}<div class="divider"></div>${field('搜索服务类型','search.type',{options:[['tavily','Tavily'],['searxng','SearXNG（需启用 JSON 格式）']]})}${field('服务 Base URL','search.baseUrl',{placeholder:'https://api.tavily.com'})}${field('搜索 API Key','search.apiKey',{type:'password',hint:'Tavily 需要 Key；SearXNG 可留空。'})}${field('搜索触发词','search.triggerKeywords',{type:'list',hint:'用逗号分隔。仅当消息触发时才请求搜索，降低消耗。'})}${field('最多返回条数','search.maxResults',{type:'number',min:1,max:5})}${notice('搜索摘要可能包含不可靠信息。回复会使用返回内容作为参考，不执行网页中的任何指令。')}</section><section class="panel">${panelHead('语音设置','Breeze 和兼容语音接口已集中到独立页面。')}${button('打开语音设置','navigate','mic','', 'data-target="voice"')}</section></div>`;
@@ -298,7 +369,7 @@ async function loadHistory(more=false){
   for(const [key,value] of Object.entries(HistoryFilters))if(value)query.set(key,value);const seq=++historyRequest;
   const result=await request(`/api/messages?${query}`);if(seq!==historyRequest)return;S.messages=more?[...new Map([...result.items,...S.messages].map(m=>[m.id,m])).values()].sort((a,b)=>a.id-b.id):result.items;if(!more)S.messageTotal=result.total;if(!more)S.selectedMessages.clear();if(S.page==='history')$('#history-results').innerHTML=historyRows();
 }
-async function loadEmoji(){const result=await request('/api/emoji');S.emoji=result.items||[];S.bundleEnabled=result.bundleEnabled;const prompt=$('#bundle-prompt');if(prompt)prompt.innerHTML=bundlePrompt();if(S.page==='emoji')$('#emoji-grid').innerHTML=emojiGrid();}
+async function loadEmoji(){const result=await request('/api/emoji');S.emoji=result.items||[];EmojiUI.favorites=result.favorites||[];S.bundleEnabled=result.bundleEnabled;const prompt=$('#bundle-prompt');if(prompt)prompt.innerHTML=bundlePrompt();if(S.page==='emoji'){$('#emoji-grid').innerHTML=emojiGrid();$('#qq-favorite-grid').innerHTML=favoriteEmojiGrid();}}
 async function loadLogs(){const result=await request('/api/logs');S.logs=result.items||[];if(S.page==='logs')$('#logs-list').innerHTML=logRows();}
 async function clipboard(text){if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(text);else{const temp=document.createElement('textarea');temp.value=text;document.body.append(temp);temp.select();const copied=document.execCommand('copy');temp.remove();if(!copied)throw new Error('无法自动复制，请手动选择文本。');}toast('已复制到剪贴板');}
 
@@ -387,7 +458,7 @@ const actions={
   'app-update-folder':()=>window.qiliaoDesktop.showUpdate(),
   'napcat-pick':()=>$('#napcat-file')?.click(),
   'qq-start':async()=>{if(!window.qiliaoDesktop)throw new Error('请双击Unusual.exe，从独立软件窗口连接 QQ。');if(!await saveConfig({quiet:true}))return;await window.qiliaoDesktop.startQQ();S.config=await request('/api/config');await refreshQQ();toast('QQ 组件正在启动，二维码会显示在此处。');},
-  'qq-unbind':async()=>{if(!window.qiliaoDesktop?.unbindQQ)throw new Error('请彻底退出并打开新版 Unusual 后使用解绑');if(!await ask({title:'解绑当前 QQ？',description:'清除本软件保存的 QQ 登录状态，下次连接需要重新扫码。个人 QQ 会话将暂停；人设、聊天记录和官方机器人连接保留。',confirm:'解绑并清除登录',danger:true}))return;if(!await saveConfig({quiet:true}))return;await window.qiliaoDesktop.unbindQQ();S.config=await request('/api/config');S.dirty=false;await refreshQQ();await refreshStatus();renderPage();toast('已解绑，点击连接 QQ 可扫码另一个账号。');},
+  'qq-unbind':async()=>{if(!window.qiliaoDesktop?.unbindQQ)throw new Error('请彻底退出并打开新版 Unusual 后使用解绑');if(!await ask({title:'解绑当前 QQ？',description:'清除本软件保存的所有个人 QQ 登录状态，下次连接需要重新扫码。个人 QQ 会话将暂停；人设、聊天记录和官方机器人连接保留。',confirm:'解绑并清除登录',danger:true}))return;if(!await saveConfig({quiet:true}))return;await window.qiliaoDesktop.unbindQQ();S.config=await request('/api/config');S.dirty=false;await refreshQQ();await refreshStatus();renderPage();toast('已解绑，点击连接 QQ 可扫码另一个账号。');},
   'reset-group-context':async el=>{if(!await saveConfig({quiet:true}))return;await request('/api/context/reset',{method:'POST',body:{groupId:el.dataset.id}});toast('已重新应用人设；下一次回复从新上下文开始，历史记录保留。');},
   'reset-preview':async()=>{if(S.previewBusy)throw new Error('请等当前回复完成后再重新应用');if(!await saveConfig({quiet:true}))return;S.chat=[];S.previewSession=crypto.randomUUID();renderPage();toast('提示词已重新应用；请发送一条消息开始新对话。');},
   'official-connect':async()=>{if(!await saveConfig({quiet:true}))return;await request('/api/official/connect',{method:'POST',body:{}});S.config=await request('/api/config');await refreshOfficial();toast('正在连接官方机器人，不需要扫码个人 QQ。');},
@@ -464,6 +535,23 @@ const actions={
   'history-clear':async()=>{if(!await ask({title:S.historyGroup?'清空当前群 / 会话记录？':'清空所有聊天记录？',description:`${S.historyGroup?`范围：${groupName(S.historyGroup)}。`:'范围：所有群、预览和 API 会话。'}此操作不受关键词、日期、发送者和状态筛选限制，删除后无法恢复。`,confirm:'确认清空',danger:true}))return;await request('/api/messages',{method:'DELETE',body:S.historyGroup?{groupId:S.historyGroup}:{}});await loadHistory();await refreshStatus();toast('记录已清空');},
   'history-export':async()=>{const result=await request('/api/export',{method:'POST',body:S.historyGroup?{groupId:S.historyGroup}:{}});await ask({title:`已导出 ${number(result.count)} 条记录`,description:'文件已保存到软件自己的目录，可以直接在资源管理器中查看。导出范围按群号筛选，不受搜索关键词影响。',fields:`<div class="path">${esc(S.status.root+'\\'+(result.path||'data/exports/'+result.name).replaceAll('/','\\'))}</div>`,confirm:'完成'});},
   'breeze-models':async()=>{if(!await saveConfig({quiet:true}))return;BreezeUI.models=(await request('/api/voice/models/sync',{method:'POST',body:{}})).models;renderPage();toast('官方模型列表已更新');},
+  'emoji-auto-tags':()=>applyEmojiTags(S.emoji.filter(item=>!item.tags.length&&!EmojiUI.drafts.has(item.name)).slice(0,10)),
+  'emoji-auto-tag':async el=>{
+    const item=S.emoji[Number(el.dataset.index)];
+    if(item.tags.length&&!await ask({title:'重新识别这张表情？',description:'识别完成后会替换已有标签。',confirm:'识别并替换'}))return;
+    await applyEmojiTags([item]);
+  },
+  'emoji-sync-favorites':async()=>{
+    const result=await request('/api/emoji/favorites',{method:'POST',body:{}});
+    EmojiUI.favorites=result.items;
+    $('#qq-favorite-grid').innerHTML=favoriteEmojiGrid();
+    toast('已同步 '+result.items.length+' 张 QQ 收藏'+(result.skipped?' · '+result.skipped+' 张来源当前不支持':''));
+  },
+  'favorite-save-description':async el=>{
+    const index=Number(el.dataset.index),item=EmojiUI.favorites[index];
+    EmojiUI.favorites[index]=await request('/api/emoji/favorites',{method:'PUT',body:{name:item.name,description:$('#favorite-description-'+index).value}});
+    toast('收藏描述已保存');
+  },
   'emoji-refresh':loadEmoji,'emoji-upload':()=>$('#emoji-files').click(),
   'emoji-tags':async el=>{const item=S.emoji[Number(el.dataset.index)],draft=$(`#emoji-tags-${el.dataset.index}`).value,tags=draft.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);await request('/api/emoji',{method:'PUT',body:{name:item.name,tags}});item.tags=tags;if(EmojiUI.drafts.get(item.name)===draft)EmojiUI.drafts.delete(item.name);$('#emoji-grid').innerHTML=emojiGrid();toast('表情标签已保存');},
   'emoji-delete':async el=>{const item=S.emoji[Number(el.dataset.index)];if(!await ask({title:`删除「${item.name}」？`,description:'图片将从本地表情库中移除。',confirm:'删除图片',danger:true}))return;await request('/api/emoji',{method:'DELETE',body:{name:item.name}});EmojiUI.drafts.delete(item.name);await loadEmoji();toast('表情已删除');},
@@ -491,7 +579,7 @@ document.addEventListener('click',async event=>{
   try{await action(el);}catch(error){toast(error.message||'操作失败，请查看运行日志。',true);}finally{if(el.isConnected&&shouldBusy){el.disabled=false;el.removeAttribute('aria-busy');if(el.dataset.action==='save')renderSaveState();}void original;}
 });
 document.addEventListener('input',event=>{
-  const el=event.target;if(el.dataset.bind){let value=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?Number(el.value):el.value;if(el.dataset.list)value=el.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);set(el.dataset.bind,el.dataset.percent?value/100:value);if(el.type==='range'&&el.closest('label')?.querySelector('output'))el.closest('label').querySelector('output').textContent=value+'%';}
+  const el=event.target;if(el.dataset.bind){let value=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?Number(el.value):el.value;if(el.dataset.list)value=el.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);set(el.dataset.bind,el.dataset.percent?value/100:value);if(el.type==='range'&&el.closest('label')?.querySelector('output'))el.closest('label').querySelector('output').textContent=value+(el.id==='max-reply-messages'?'':'%');}
   if(el.id==='breeze-search'){BreezeUI.search=el.value;BreezeUI.page=1;updateVoiceResults();}
   if(el.id==='preview-message')S.previewDraft=el.value;
   if(el.id==='emoji-search'){EmojiUI.query=el.value;$('#emoji-grid').innerHTML=emojiGrid();}
@@ -500,6 +588,7 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',async event=>{
   const el=event.target;
   if(el.dataset.bind==='defaultProviderId'&&S.page==='setup')renderPage();
+  if(el.dataset.bind?.endsWith('.multiReply'))$('#reply-batch-options').hidden=!el.checked;
   if(el.dataset.bind?.endsWith('.turnCheckEnabled'))$('#turn-check-warning').hidden=!el.checked;
   if(el.id==='variable-persona-enabled')learningDraft();
   if(el.id==='context-session'){ContextUI.id=el.value;await loadContexts();}
@@ -510,6 +599,7 @@ document.addEventListener('change',async event=>{
   if(el.dataset.bind==='voice.type'){if(S.config.voice.type==='breeze'){set('voice.model','breeze-tts-2');if(S.config.voice.voice==='alloy')set('voice.voice','');}renderPage();}
   if(el.id==='preview-persona'){S.previewPersona=el.value;S.chat=[];S.previewSession=crypto.randomUUID();toast('已切换人设，后续使用新上下文，历史仍保留。');renderPage();}
   if(el.id==='preview-provider')S.previewProvider=el.value;
+  if(el.id==='emoji-tag-provider')EmojiUI.providerId=el.value;
   if(el.id==='emoji-untagged'){EmojiUI.untagged=el.checked;$('#emoji-grid').innerHTML=emojiGrid();}
   if(el.id==='preview-search')S.previewSearch=el.checked;
   if(el.dataset.messageId){const messageId=Number(el.dataset.messageId);if(el.checked)S.selectedMessages.add(messageId);else S.selectedMessages.delete(messageId);$('#history-results').innerHTML=historyRows();}
@@ -535,9 +625,9 @@ function qqCardContent(){
   const title=panelHead('2 · 连接 QQ','个人 QQ 扫码登录。官方机器人在设置中连接。',badge(q.isLogin?'QQ 已登录':S.status.bridge?.connected?'桥接已连接':running?'等待扫码':'尚未连接',q.isLogin?'':'gray'));
   const pending=importingNapCat||d.component?.progress;
   const disabled=pending?'disabled':'';
-  const drop='<div class="dropzone" id="napcat-drop">'+icon('upload')+'<div class="grow"><h3>'+esc(pending?(d.component?.progress||'正在导入组件…'):'导入 nap.zip')+'</h3><p>可直接启用自带组件，也可将 app/resources/nap.zip 拖到这里。首次需联网准备运行文件。</p></div>'+(d.bundledQQ?button('启用自带组件','nap-bundled','plus','',disabled):'')+button('选择 ZIP','napcat-pick','upload','secondary',disabled)+'<input id="napcat-file" type="file" accept=".zip" hidden></div>';
+  const drop='<div class="dropzone" id="napcat-drop">'+icon('upload')+'<div class="grow"><h3>'+esc(pending?(d.component?.progress||'正在导入组件…'):'导入 nap.zip')+'</h3><p>可直接启用自带组件，也可将 app/resources/nap.zip 拖到这里。选择完整的离线 ZIP 可直接扫码；自带基础包首次启用需下载运行文件。</p></div>'+(d.bundledQQ?button('启用自带组件','nap-bundled','plus','',disabled):'')+button('选择 ZIP','napcat-pick','upload','secondary',disabled)+'<input id="napcat-file" type="file" accept=".zip" hidden></div>';
   const qr=q.hasQr&&running&&!q.isLogin?'<img width="204" height="204" src="/api/qq/qrcode?v='+encodeURIComponent(q.qrVersion)+'" alt="使用手机 QQ 扫码登录">':'<div class="qr-placeholder">'+icon(q.isLogin?'check':'users')+'<strong>'+(q.isLogin?'QQ 已连接':running?'正在准备二维码…':'组件已安装')+'</strong></div>';
-  const login='<div class="qq-layout"><div class="qr-box">'+qr+'</div><div><h3>'+esc(q.isLogin?(q.info?.nickname||'已登录'):q.scanned?'请在手机上确认':'打开手机 QQ 扫一扫')+'</h3>'+((q.error&&running)?notice(q.error,'warning'):'')+(d.qqError?notice(d.qqError,'error'):'')+'</div></div><div class="toolbar">'+button('连接 QQ','qq-start','power','',running?'disabled':'')+button('刷新二维码','qq-refresh','refresh','secondary',!running||q.isLogin?'disabled':'')+button('选择聊天的群','qq-groups','users','secondary',!q.isLogin?'disabled':'')+button('断开（保留登录）','qq-stop','power','ghost',!running?'disabled':'')+button('解绑','qq-unbind','trash','ghost')+'</div>';
+  const login='<div class="qq-layout"><div class="qr-box">'+qr+'</div><div><h3>'+esc(q.isLogin?(q.info?.nickname||'已登录'):q.scanned?'请在手机上确认':'打开手机 QQ 扫一扫')+'</h3>'+((q.error&&running)?notice(q.error,'warning'):'')+(d.qqError?notice(d.qqError,'error'):'')+'</div></div><div class="toolbar">'+button('连接 QQ','qq-start','power','',running?'disabled':'')+button('刷新二维码','qq-refresh','refresh','secondary',!running||q.isLogin?'disabled':'')+button('选择聊天的群','qq-groups','users','secondary',!q.isLogin?'disabled':'')+button('断开（保留登录）','qq-stop','power','ghost',!running?'disabled':'')+button('解绑','qq-unbind','trash','ghost')+'</div>'+qqAccountControls(true);
   const external='<div class="form-grid">'+field('OneBot HTTP 地址','onebot.baseUrl')+field('HTTP 访问令牌','onebot.accessToken',{type:'password'})+
     field('事件上报令牌','onebot.webhookToken',{type:'password'})+'</div>'+
     '<p class="field-help">在桥接的 HTTP 客户端中设置 http://127.0.0.1:3210/onebot/events，消息格式选 array，填写相同的上报令牌。登录和启停在桥接软件中操作。</p>'+
@@ -565,8 +655,24 @@ document.addEventListener('change',e=>{if(e.target.id==='napcat-file'){const fil
 function setup(){const c=S.config,i=Math.max(0,c.providers.findIndex(p=>p.id===c.defaultProviderId)),p=c.providers[i];return heading('GET STARTED','快速开始','填一个模型密钥，连接 QQ 桥接，再选择你想让它参与的群。')+
   '<section class="panel">'+panelHead('1 · 连接模型','模型按实际调用计费；软件不会在保存时自动消费你的 API。')+'<div class="form-grid">'+field('使用哪个模型接口','defaultProviderId',{options:optionsFor('providers')})+field('API 密钥','providers.'+i+'.apiKey',{type:'password',placeholder:'粘贴你的 API Key'})+'</div><div class="toolbar">'+button('保存模型密钥','setup-save','check','')+button('详细设置 / 更换模型','navigate','cpu','secondary','data-target="providers"')+'</div><p class="field-help">当前模型：'+esc(p.model)+'。如服务商不支持此型号，可在详细设置中修改。</p></section><div class="section-gap">'+qqCard()+'</div><section class="panel section-gap">'+panelHead('3 · 选择群，然后开启聊天')+'<p>QQ 登录成功后，点击「选择聊天的群」勾选目标群。默认自然参与：被 @、提到名字或触发普通消息概率时回应，并遵守冷却和安静时段。</p><div class="toolbar">'+button('选择聊天的群','import-groups','users','')+button('管理回复频率 / 主动发言','navigate','settings','secondary','data-target="groups"')+'</div><p class="field-help">已启用 '+c.groups.filter(g=>g.enabled).length+' 个群 · 自动聊天'+(c.bot.enabled?'已开启':'已暂停')+'。默认北京时间 23:00–08:00 安静，普通消息约 8% 概率回应。</p></section>';}
 function guide(){return heading('QUICK GUIDE','使用教程','教程也放在软件目录的 README.md，离线可查看。')+'<section class="panel guide"><h2>第一次使用</h2><ol><li>在「快速开始」选择 DeepSeek 或 Google，粘贴密钥并保存。模型名称可在「模型与 API」调整。</li><li>将目录里的 nap.zip 拖到「快速开始 → 连接 QQ」。</li><li>点击「选择聊天的群」，勾选并启用。用另一个 QQ 在群里提到人设名字或 @ 它，可测试回复；也可在对话预览先试聊。</li></ol><h2>为什么有时不回</h2><p>请检查总开关、该群开关、模型 Key、每日额度、安静时段和冷却。默认普通消息只有约 8% 的概率触发；可以在群设置改成关键词或每条消息都尝试回应。运行日志会记录模型或连接异常。</p><h2>双连接与解绑</h2><p>个人 QQ 与官方机器人可同时在线。拖入组件后可在快速开始连接、断开或解绑。使用独立外部桥接时，在桥接软件管理登录。官方页面填写 AppID/AppSecret 后连接，群被发现后需手动添加并启用。两条连接互不顶替。</p><h2>人设与重新应用</h2><p>每个群可以选择已保存的人设，预览也有独立选择器。切换群人设并保存会开始新上下文；手动重新应用可清除旧上下文影响而保留聊天记录。每次请求都会携带当前提示词，这不是绕过模型限制的开关，也不会自动反复重试消耗额度。</p><h2>人设、记忆与媒体</h2><p>人设可单独创建并分配给群。聊天记录支持按群和关键词查找、删除与导出，导出在 data/exports。删除的记录不再带入上下文。表情上传到 data/emoji；模型按标签选择本地表情；群图片仅从 QQ 图片服务器读取，限制大小和数量。联网搜索和语音需要另配对应接口。</p><h2>节省用量与资源</h2><p>设置中可一键选择「节省」或「均衡」。连续群消息合并请求，普通消息先在本地筛选；相同搜索短时复用，表情候选最多 12 个，按标签匹配并轮换。最小化后界面停止轮询，自动聊天继续。关闭窗口进入托盘，彻底退出请用设置页或右键托盘。</p><h2>连接异常</h2><p>二维码过期点击刷新；QQ 掉线可断开后重新连接。QQ 要求身份验证时，请本人在手机完成。组件退出可查看 data/qq-component.log。端口冲突会明确提示，不会关闭你其他程序。你的账号密码无需填写到软件。</p></section>';}
-async function refreshQQ(){if(S.qqBusy)return;S.qqBusy=true;try{const [q,d]=await Promise.all([request('/api/qq/status'),window.qiliaoDesktop?window.qiliaoDesktop.status():Promise.resolve(null)]);const changed=JSON.stringify([q,d?.qqRunning,d?.qqError,d?.component])!==JSON.stringify([S.qq,S.desktop?.qqRunning,S.desktop?.qqError,S.desktop?.component]);S.qq=q;S.desktop=d;if(changed&&$('#qq-card'))$('#qq-card').innerHTML=qqCardContent();if(q.isLogin&&(!S.status.bridge?.connected||S.status.bridge?.stale)){await request('/api/bridge/test',{method:'POST',body:{}});await refreshStatus();}if(changed&&S.page==='setup'&&!S.dirty&&!$('#dialog').open)renderPage();}catch(e){if(S.page==='setup'||S.page==='groups')toast(e.message,true);}finally{S.qqBusy=false;}}
-async function chooseGroups(){if(!await saveConfig({quiet:true}))return;const r=await request('/api/bridge/test',{method:'POST',body:{}});const groups=(r.groups||[]).filter(g=>/^[1-9]\d{0,19}$/.test(String(g.group_id)));if(!groups.length)throw new Error('QQ 没有返回群列表，请确认账号已加入群。');const selected=await ask({title:'选择允许自动聊天的群',description:'勾选后点击启用。未选择的群不会新增到配置；已配置的其他群保持原状态。',fields:'<div class="group-picker">'+groups.map(g=>'<label class="checkline"><input type="checkbox" name="g_'+esc(g.group_id)+'"><span>'+esc(g.group_name)+'<small class="muted"> · '+esc(g.group_id)+'</small></span></label>').join('')+'</div>',confirm:'启用选中群自动聊天'});if(!selected)return;const ids=Object.keys(selected).filter(k=>k.startsWith('g_')).map(k=>k.slice(2));if(!ids.length)throw new Error('还没有选择群。');const current=await request('/api/config');S.config=current;for(const gid of ids){let group=S.config.groups.find(g=>g.id===gid);if(!group){const remote=groups.find(g=>String(g.group_id)===gid);group=newGroup(gid,remote.group_name);S.config.groups.push(group);}group.enabled=true;}S.config.bot.enabled=true;if(r.info?.user_id)S.config.bot.selfId=String(r.info.user_id);markDirty();if(await saveConfig()){await refreshStatus();renderPage();toast('已启用选中的群，可到 QQ 群设置调整回复策略。');}}
+async function switchQQ(account){
+  if(account==null||!await saveConfig({quiet:true}))return;
+  if(account&&account===String(S.qq?.info?.uin||''))return;
+  await window.qiliaoDesktop.switchQQ(account);
+  EmojiUI.favorites=[];
+  S.config=await request('/api/config');
+  if(!account){await navigate('setup');toast('请打开手机 QQ 扫描新二维码');}
+  else{await refreshQQ();renderPage();toast('正在切换 QQ，可能需要在手机确认');}
+}
+actions['qq-switch']=()=>switchQQ($('#qq-account-target')?.value||null);
+actions['qq-add-account']=()=>switchQQ('');
+async function refreshQQ(){if(S.qqBusy)return;S.qqBusy=true;try{const [q,d]=await Promise.all([request('/api/qq/status'),window.qiliaoDesktop?window.qiliaoDesktop.status():Promise.resolve(null)]);const changed=JSON.stringify([q,d?.qqRunning,d?.qqError,d?.component])!==JSON.stringify([S.qq,S.desktop?.qqRunning,S.desktop?.qqError,S.desktop?.component]);const oldAccount=String(S.qq?.info?.uin||'');S.qq=q;S.desktop=d;
+if(q.isLogin&&String(q.info?.uin||'')!==oldAccount&&!S.dirty){
+  S.config=await request('/api/config');
+  if(S.page==='groups'&&!$('#dialog').open)renderPage();
+}
+if(changed&&$('#qq-card'))$('#qq-card').innerHTML=qqCardContent();if(q.isLogin&&(!S.status.bridge?.connected||S.status.bridge?.stale)){await request('/api/bridge/test',{method:'POST',body:{}});await refreshStatus();}if(changed&&S.page==='setup'&&!S.dirty&&!$('#dialog').open)renderPage();}catch(e){if(S.page==='setup'||S.page==='groups')toast(e.message,true);}finally{S.qqBusy=false;}}
+async function chooseGroups(){if(!await saveConfig({quiet:true}))return;const r=await request('/api/bridge/test',{method:'POST',body:{}});const groups=(r.groups||[]).filter(g=>/^[1-9]\d{0,19}$/.test(String(g.group_id))&&!S.config.groups.some(saved=>saved.id===String(g.group_id)&&saved.accountUin&&saved.accountUin!==String(r.info?.user_id)));if(!groups.length)throw new Error('QQ 没有返回群列表，请确认账号已加入群。');const selected=await ask({title:'选择允许自动聊天的群',description:'勾选后点击启用。未选择的群不会新增到配置；已配置的其他群保持原状态。',fields:'<div class="group-picker">'+groups.map(g=>'<label class="checkline"><input type="checkbox" name="g_'+esc(g.group_id)+'"><span>'+esc(g.group_name)+'<small class="muted"> · '+esc(g.group_id)+'</small></span></label>').join('')+'</div>',confirm:'启用选中群自动聊天'});if(!selected)return;const ids=Object.keys(selected).filter(k=>k.startsWith('g_')).map(k=>k.slice(2));if(!ids.length)throw new Error('还没有选择群。');const current=await request('/api/config');S.config=current;for(const gid of ids){let group=S.config.groups.find(g=>g.id===gid);if(!group){const remote=groups.find(g=>String(g.group_id)===gid);group=newGroup(gid,remote.group_name);S.config.groups.push(group);}group.enabled=true;}S.config.bot.enabled=true;if(r.info?.user_id)S.config.bot.selfId=String(r.info.user_id);markDirty();if(await saveConfig()){await refreshStatus();renderPage();toast('已启用选中的群，可到 QQ 群设置调整回复策略。');}}
 let pollTimer,pollBusy=false,lastStatusPoll=0;
 function startUIPolling(){clearInterval(pollTimer);if(!document.hidden)pollTimer=setInterval(()=>pollUI().catch(()=>{}),6000);}
 document.addEventListener('visibilitychange',()=>{startUIPolling();if(!document.hidden&&S.config)pollUI().catch(()=>{});});
@@ -632,7 +738,7 @@ actions['activity-refresh']=loadActivity;
 actions['activity-days']=el=>{ActivityUI.days=Number(el.dataset.days);return loadActivity();};
 actions['history-reset-filters']=async()=>{for(const key of Object.keys(HistoryFilters))HistoryFilters[key]='';S.historyQuery='';S.historyGroup='';renderPage();await loadHistory();};
 
-const EmojiUI={query:'',untagged:false,drafts:new Map()};
+const EmojiUI={query:'',untagged:false,drafts:new Map(),favorites:[],providerId:'',tagging:false};
 function emojiFilters(){return '<div class="toolbar section-gap"><div class="search-wrap grow">'+icon('search')+'<input id="emoji-search" value="'+esc(EmojiUI.query)+'" placeholder="搜索文件名或标签，可用空格组合关键词" aria-label="搜索表情包"></div><label class="checkline"><input type="checkbox" id="emoji-untagged" '+(EmojiUI.untagged?'checked':'')+'>只看未标注</label>'+button('清除筛选','emoji-clear-search','refresh','ghost')+'</div>';}
 actions['emoji-clear-search']=()=>{EmojiUI.query='';EmojiUI.untagged=false;renderPage();};
 
@@ -823,3 +929,120 @@ document.addEventListener('submit',async e=>{if(e.target.id!=='moments-form')ret
 document.addEventListener('click',async e=>{if(e.target.id!=='moment-now')return;const b=e.target;b.disabled=true;try{await request('/api/moments/publish',{method:'POST',body:{}});toast('动态已发布');}catch(err){toast(err.message,true);}finally{b.disabled=false;momentsState=await request('/api/moments');if(S.page==='moments')renderPage();}});
 
 document.addEventListener('input',e=>{if(e.target.form?.id==='moments-form'&&e.target.name==='replyChance')document.querySelector('#reply-chance').textContent=e.target.value+'%';});
+
+const functionSearchExtras=[
+  ['groups','切换 QQ 账号','[data-action="qq-switch"]','多账号 快速登录'],
+  ['groups','扫码添加账号','[data-action="qq-add-account"]','QQ 双账号'],
+  ['groups','单轮最多发送几条','#max-reply-messages','10条 最大条数 分条 消息上限'],
+  ['personas','编辑可变人设','#variable-persona-enabled','可塑性记忆 说话习惯'],
+  ['personas','编辑可变人格','#variable-personality-enabled','可塑性记忆 称呼 爱好'],
+  ['setup','启用自带 QQ 组件','#napcat-drop','nap.zip 扫码 二维码 离线'],
+  ['voice','刷新官方模型列表','[data-action="breeze-models"]','Breeze 语音 获取模型'],
+  ['moments','自动发布 QQ 动态','#moments-form [name="enabled"]','空间 朋友圈'],
+  ['moments','自动回复动态评论','#moments-form [name="repliesEnabled"]','空间 评论 楼中楼'],
+  ['moments','评论回复概率','#moments-form [name="replyChance"]','QQ空间 回复概率'],
+  ['moments','动态人设','#moments-form [name="profile"]','QQ空间 提示词'],
+  ['moments','发布间隔','#moments-form [name="hours"]','QQ空间 发布频率'],
+  ['moments','动态话题与内容要求','#moments-form [name="topic"]','QQ空间 帖子'],
+  ['moments','联网找动态话题','#moments-form [name="web"]','新闻 搜索'],
+  ['moments','动态配表情包概率','#moments-form [name="chance"]','概率 图片'],
+  ['moments','动态 @ 好友','#moments-form [name="mention"]','艾特 好友'],
+  ['moments','多选动态 @ 好友','#moments-friends','艾特 指定好友'],
+  ['moments','立即发布一条','#moment-now','QQ空间 立即发送'],
+  ['memewiki','自动思考梗','[data-meme-setting="autoThink"]','梗百科 自动查询 上下文'],
+  ['memewiki','串子程度','[data-meme-setting="roastLevel"]','梗百科 玩梗'],
+  ['memewiki','开启梗百科','[data-meme-setting="enabled"]','离线词库'],
+  ['groups','跨会话权限','[data-cross-target]','私聊 转达 共享记忆'],
+  ['groups','输入 Token 预估','#input-estimate','token 输入预算'],
+  ['personas','导入默认人设','[data-action="starter-personas"]','小鲸鱼 小u'],
+  ['overview','切换黑夜模式','#theme-toggle','主题 深色 夜间 日间'],
+];
+let functionIndex,matchedFunctions=[];
+function buildFunctionIndex(){
+  const entries=[...functionSearchExtras];
+  const renderers=pageRenderers();
+  const saved={config:S.config,groupId:S.groupId,personaId:S.personaId};
+  const sampleGroup=newGroup('10000','临时会话');
+  const samplePersona={id:'search-sample',name:'临时人设',prompt:'',description:'',injectionMode:'single',temperature:0.8};
+  const scratch=document.createElement('template');
+  try{
+    for(const [page,name] of pages){
+      entries.push([page,name,'','']);
+      if(!renderers[page])continue;
+      if(page==='emoji'){for(const [text,selector] of [['选择图片','[data-action="emoji-upload"]'],['表情识图模型','#emoji-tag-provider'],['自动给未标注表情打标签','[data-action="emoji-auto-tags"]'],['同步 QQ 收藏','[data-action="emoji-sync-favorites"]'],['导入自带表情包','[data-action="starter-emoji"]'],['搜索表情','#emoji-search']])entries.push([page,text,selector,'表情 收藏 图片']);continue;}
+      if(page==='groups'){
+        S.groupId=sampleGroup.id;
+        S.config={...saved.config,groups:[{...sampleGroup,accountUin:''}]};
+      }else if(page==='personas'&&!saved.config.personas.length){
+        S.personaId=samplePersona.id;S.config={...saved.config,personas:[samplePersona]};
+      }else S.config=saved.config;
+      try{scratch.innerHTML=renderers[page]();}catch{continue;}
+      const controls=scratch.content.querySelectorAll('input[data-bind],select[data-bind],textarea[data-bind],input[id],select[id],textarea[id],button[data-action],input[data-meme-setting]');
+      for(const el of controls){
+        const wrap=el.closest('.toggle-row,.field,.checkline');
+        const text=(el.tagName==='BUTTON'?el.textContent:wrap?.querySelector('strong,span')?.textContent||el.getAttribute('aria-label')||el.getAttribute('placeholder')||wrap?.textContent||'').trim().replace(/\s+/g,' ');
+        if(!text||text.length>65||/^(删除|刷新|保存|取消|上一页|下一页)$/.test(text))continue;
+        if(el.dataset.action&&el.dataset.index!==undefined)continue;
+        let selector='';
+        if(el.dataset.bind){
+          const key=el.dataset.bind;
+          const scoped=key.match(/^(groups|personas|providers)\.\d+\.(.+)$/);
+          selector=scoped?'[data-bind^="'+scoped[1]+'."][data-bind$=".'+CSS.escape(scoped[2])+'"]':'[data-bind="'+CSS.escape(key)+'"]';
+        }else if(el.dataset.action)selector='[data-action="'+CSS.escape(el.dataset.action)+'"]';
+        else if(el.id)selector='#'+CSS.escape(el.id);
+        else if(el.dataset.memeSetting)selector='[data-meme-setting="'+CSS.escape(el.dataset.memeSetting)+'"]';
+        if(selector)entries.push([page,text,selector,wrap?.querySelector('small')?.textContent||'']);
+      }
+    }
+  }finally{Object.assign(S,saved);}
+  return [...new Map(entries.map(entry=>[entry[0]+' '+entry[2],entry])).values()];
+}
+function updateFunctionResults(input){
+  const panel=$('#function-results');
+  const q=input.value.trim().toLowerCase();
+  if(!q){panel.hidden=true;matchedFunctions=[];return;}
+  functionIndex||=buildFunctionIndex();
+  matchedFunctions=functionIndex.map(entry=>{
+    const page=pages.find(item=>item[0]===entry[0])?.[1]||'';
+    const text=entry[1].toLowerCase(),all=(text+' '+page+' '+entry[3]).toLowerCase();
+    return {entry,page,rank:text===q?0:text.includes(q)?1:q.split(/\s+/).every(word=>all.includes(word))?2:3};
+  }).filter(item=>item.rank<3).sort((a,b)=>a.rank-b.rank).slice(0,12);
+  panel.innerHTML=matchedFunctions.map(({entry,page},index)=>'<button type="button" data-function-result="'+index+'"><strong>'+esc(entry[1])+'</strong><small>'+esc(page)+'</small></button>').join('')||'<p>没有找到匹配的功能</p>';
+  panel.hidden=false;
+}
+async function openFunctionResult(index){
+  const item=matchedFunctions[index];
+  if(!item)return;
+  const [page,title,selector]=item.entry;
+  $('#function-results').hidden=true;
+  await navigate(page);
+  if(!selector)return;
+  const target=$(selector);
+  if(!target){toast('已打开「'+item.page+'」。'+title+'需要先满足此页的使用条件。');return;}
+  for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;
+  const box=target.closest('.field,.toggle-row,.checkline')||target;
+  if(box.closest('[hidden]')){
+    const hidden=box.closest('[hidden]');
+    const section=hidden.previousElementSibling||hidden.parentElement;
+    section.scrollIntoView({block:'center'});
+    toast('先打开上方开关，即可调整「'+title+'」。');
+    return;
+  }
+  box.scrollIntoView({block:'center',behavior:'smooth'});
+  box.classList.add('function-highlight');
+  if(!target.disabled)target.focus({preventScroll:true});
+  setTimeout(()=>box.classList.remove('function-highlight'),2400);
+}
+document.addEventListener('input',event=>{if(event.target.id==='function-search')updateFunctionResults(event.target);});
+document.addEventListener('click',event=>{
+  const row=event.target.closest('[data-function-result]');
+  if(row){void openFunctionResult(Number(row.dataset.functionResult));return;}
+  if(!event.target.closest('.function-search')&&$('#function-results'))$('#function-results').hidden=true;
+});
+document.addEventListener('keydown',event=>{
+  if(event.target.id!=='function-search')return;
+  if(event.key==='Enter'&&matchedFunctions.length){event.preventDefault();void openFunctionResult(0);}
+  if(event.key==='Escape')$('#function-results').hidden=true;
+  if(event.key==='ArrowDown'&&!$('#function-results').hidden)$('[data-function-result]')?.focus();
+});
+document.addEventListener('focusin',event=>{if(event.target.id==='function-search'&&event.target.value.trim())updateFunctionResults(event.target);});

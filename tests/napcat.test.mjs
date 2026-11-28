@@ -35,3 +35,32 @@ test('QR reads and prepare writes reject redirected local data files',t=>{
  const f=fixture(t);f.napcat.prepare();fs.writeFileSync(path.join(f.root,'original.png'),Buffer.from('89504e470d0a1a0a','hex'));fs.linkSync(path.join(f.root,'original.png'),path.join(f.root,'data/napcat/cache/qrcode.png'));assert.throws(()=>f.napcat.qrImage(),/硬链接/);
  fs.writeFileSync(path.join(f.root,'original.json'),'{}');fs.linkSync(path.join(f.root,'original.json'),path.join(f.root,'data/napcat/config/webui.json.tmp'));assert.throws(()=>f.napcat.prepare(),/硬链接/);
 });
+
+test('scan records two accounts and selecting a previously scanned account does not move group ownership',async t=>{
+  let account='123456789';
+  const {root,store,napcat}=fixture(t,async url=>{
+    if(url.endsWith('/auth/login'))return ok({Credential:'test'});
+    if(url.endsWith('/CheckLoginStatus'))return ok({isLogin:true});
+    if(url.endsWith('/GetQQLoginInfo'))return ok({uin:account,nick:'test'});
+    return ok(null);
+  });
+  const config=store.config;
+  config.groups.push({id:'451234',providerId:config.defaultProviderId,enabled:true});
+  store.saveConfig(config);
+  napcat.prepare();
+  assert.equal((await napcat.status()).isLogin,true);
+  assert.equal(store.config.groups[0].accountUin,'123456789');
+  napcat.prepare('');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root,'data/napcat/config/webui.json'))).autoLoginAccount,'');
+  account='987654321';
+  assert.equal((await napcat.status()).isLogin,true);
+  assert.deepEqual(napcat.accounts().map(item=>item.uin),['123456789','987654321']);
+  assert.equal(store.config.groups[0].accountUin,'123456789');
+  napcat.prepare('123456789');
+  assert.equal((await napcat.status()).isLogin,false);
+  assert.equal(napcat.activeUin,'');
+  account='123456789';
+  napcat.invalidate();
+  assert.equal((await napcat.status()).isLogin,true);
+  assert.equal(napcat.activeUin,'123456789');
+});

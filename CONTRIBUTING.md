@@ -40,3 +40,5 @@ node scripts/import-memes.mjs "C:\your-files\memes.db"
 ### 校验随包组件
 
 Windows 上可用 Python 3.11 或更新版本运行 `python scripts/build-napcat-component.py NapCat.Shell.Windows.Node.zip nap.zip`。脚本只接受已固定摘要的 v4.18.42 归档，并核对产物哈希。源码包已带原始组件归档，位于 `app/resources/nap.zip`。重新构建时可对照该文件的 SHA-256。
+
+持有对应版本的完整 Windows 组件 ZIP 时，可在构建命令中增加 `-OfflineComponentZip C:\\your-files\\full-component.zip`，生成仅用于自己的离线安装版和便携版。脚本校验固定的 SHA-256，完整归档中的腾讯运行文件适用其原有许可。公开包用仓库内基础组件构建。

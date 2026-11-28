@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('qiliaoDesktop', Object.freeze({
   showUpdate: () => ipcRenderer.invoke('update:folder'),
   importBundledQQ: () => ipcRenderer.invoke('qq:import-bundled'),
   importNapCat: file => ipcRenderer.invoke('qq:import',webUtils.getPathForFile(file)),
+  switchQQ: account => ipcRenderer.invoke('qq:switch',account),
   startQQ: () => ipcRenderer.invoke('qq:start'),
   unbindQQ: () => ipcRenderer.invoke('qq:unbind'),
   stopQQ: () => ipcRenderer.invoke('qq:stop'),
