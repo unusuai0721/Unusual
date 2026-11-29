@@ -133,7 +133,108 @@ function renderPage(){
   if(S.page==='preview')scrollChat();
   if(S.page==='activity'){const chart=$('.usage-chart');if(chart)chart.scrollLeft=chart.scrollWidth;}
 }
-async function navigate(page){S.page=page;functionIndex=null;renderPage();try{if(page==='moments'){momentsState=await request('/api/moments');if(S.page===page)renderPage();}if(page==='providers')await loadProviderModels();if(page==='memewiki')await loadMeme();if(page==='activity')await loadActivity();if(page==='voice'){await loadVoiceLibrary();if(S.page==='voice')renderPage();}if(page==='official')await refreshOfficial();if(page==='setup'||page==='groups')await refreshQQ();if(page==='history')await loadHistory();if(page==='contexts')await loadContexts();if(page==='backups')await loadBackups();if(page==='personas'){await loadLearning();await loadPersonality();await loadContexts();}if(page==='emoji')await loadEmoji();if(page==='groups'){await loadBudgetEstimate();await loadEmoji();if(S.page==='groups')renderPage();}if(page==='logs')await loadLogs();}catch(error){toast(error.message,true);}}
+const pageEntryEffects={
+  setup: {duration:435,origin:'center top',from:'translateY(-36px) scale(.94)',
+    settle:[{offset:.72,transform:'translateY(4px) scale(1.01)'}]},
+  overview: {duration:470,from:'translateY(24px) scale(.88)',
+    settle:[{offset:.68,transform:'translateY(-3px) scale(1.025)'}]},
+  activity: {duration:480,origin:'center bottom',from:'translateY(22px) scaleY(.79)',
+    settle:[{offset:.7,transform:'scaleY(1.035)'}]},
+  preview: {duration:500,origin:'left bottom',from:'translate(-18px, 55px) scale(.93)',
+    settle:[{offset:.65,transform:'translate(2px, -7px) scale(1.025)'}]},
+  groups: {duration:435,origin:'left center',from:'translateX(-70px) scaleX(.93)',
+    settle:[{offset:.72,transform:'translateX(5px)'}]},
+  moments: {duration:485,origin:'right top',from:'translate(78px, 16px) rotate(2.6deg) scale(.96)',
+    settle:[{offset:.72,transform:'translate(-5px, -2px) rotate(-.35deg)'}]},
+  official: {duration:470,origin:'center top',from:'translateY(-50px) scaleX(.9)',
+    settle:[{offset:.7,transform:'translateY(4px) scaleX(1.02)'}]},
+  personas: {duration:485,origin:'left top',from:'translate(-27px, 30px) rotate(-4deg) scale(.94)',
+    settle:[{offset:.68,transform:'translate(3px, -4px) rotate(.7deg)'}]},
+  providers: {duration:440,origin:'center top',from:'perspective(1000px) rotateX(-16deg) translateY(-18px)',
+    settle:[{offset:.76,transform:'perspective(1000px) rotateX(1.2deg)'}]},
+  history: {duration:405,origin:'left top',from:'translateY(46px) skewY(-1.5deg)',
+    settle:[{offset:.78,transform:'translateY(2px) skewY(.15deg)'}]},
+  contexts: {duration:490,origin:'right center',from:'translateX(36px) scale(.86)',
+    settle:[{offset:.66,transform:'translateX(-3px) scale(1.022)'}]},
+  backups: {duration:470,origin:'right top',from:'translate(38px, -46px) rotate(2deg) scale(.94)',
+    settle:[{offset:.72,transform:'translate(-3px, 6px) rotate(-.3deg)'}]},
+  memewiki: {duration:505,origin:'left center',from:'perspective(1000px) rotateY(-18deg) translateX(-24px)',
+    settle:[{offset:.76,transform:'perspective(1000px) rotateY(1.6deg)'}]},
+  emoji: {duration:525,from:'translateY(30px) rotate(-5deg) scale(.8)',
+    settle:[{offset:.61,transform:'translateY(-8px) rotate(1.2deg) scale(1.045)'},
+      {offset:.83,transform:'translateY(2px) rotate(-.4deg) scale(.99)'}]},
+  voice: {duration:535,from:'translateY(24px) scale(.86, .95)',
+    settle:[{offset:.5,transform:'translateY(-4px) scale(1.035, 1.02)'},
+      {offset:.72,transform:'translateY(2px) scale(.985, .99)'},
+      {offset:.89,transform:'scale(1.008, 1.004)'}]},
+  tools: {duration:400,origin:'right center',from:'translate(52px, -24px) skewX(-3deg)',
+    settle:[{offset:.75,transform:'translate(-3px, 2px) skewX(.3deg)'}]},
+  api: {duration:390,origin:'left center',from:'translateX(-43px) scaleX(.88)',
+    settle:[{offset:.76,transform:'translateX(2px) scaleX(1.015)'}]},
+  settings: {duration:430,from:'translateY(40px) scale(.92)',
+    settle:[{offset:.69,transform:'translateY(-5px) scale(1.018)'}]},
+  updates: {duration:470,origin:'center top',from:'translateY(-62px) scale(.93)',
+    settle:[{offset:.72,transform:'translateY(7px) scale(1.012)'}]},
+  logs: {duration:365,origin:'center bottom',from:'translateY(42px) scaleY(.94)'},
+  guide: {duration:490,origin:'center bottom',from:'perspective(1000px) rotateX(13deg) translateY(30px)',
+    settle:[{offset:.77,transform:'perspective(1000px) rotateX(-1.2deg)'}]},
+};
+
+const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
+let pageEntryMotion;
+let navigationRevision=0;
+
+function playPageEntry(page){
+  const effect=pageEntryEffects[page];
+  if(!effect||reduceMotion.matches)return;
+  const [x,y]=(effect.origin||'center center').split(' ');
+  const visibleOrigins={top:'top',center:'min(50%, 270px)',bottom:'min(100%, 520px)'};
+  const origin=x+' '+visibleOrigins[y];
+  const frames=[
+    {offset:0,transform:effect.from,opacity:.25},
+    ...(effect.settle||[]),
+    {offset:1,transform:'none',opacity:1},
+  ].map(frame=>({opacity:1,transformOrigin:origin,...frame}));
+  pageEntryMotion=$('#content').animate(frames,{
+    duration:effect.duration,easing:'cubic-bezier(.18,.65,.3,1)',
+  });
+}
+
+async function navigate(page){
+  const changed=S.page!==page;
+  const revision=changed?++navigationRevision:navigationRevision;
+  const waitForContent=page==='moments'&&!momentsState;
+  if(changed){
+    pageEntryMotion?.cancel();
+    window.scrollTo({top:0,behavior:'instant'});
+  }
+  S.page=page;
+  functionIndex=null;
+  renderPage();
+  if(changed&&!waitForContent)playPageEntry(page);
+  try{
+    if(page==='moments'){
+      momentsState=await request('/api/moments');
+      if(S.page===page){
+        renderPage();
+        if(changed&&waitForContent&&revision===navigationRevision)playPageEntry(page);
+      }
+    }
+    if(page==='providers')await loadProviderModels();
+    if(page==='memewiki')await loadMeme();
+    if(page==='activity')await loadActivity();
+    if(page==='voice'){await loadVoiceLibrary();if(S.page==='voice')renderPage();}
+    if(page==='official')await refreshOfficial();
+    if(page==='setup'||page==='groups')await refreshQQ();
+    if(page==='history')await loadHistory();
+    if(page==='contexts')await loadContexts();
+    if(page==='backups')await loadBackups();
+    if(page==='personas'){await loadLearning();await loadPersonality();await loadContexts();}
+    if(page==='emoji')await loadEmoji();
+    if(page==='groups'){await loadBudgetEstimate();await loadEmoji();if(S.page==='groups')renderPage();}
+    if(page==='logs')await loadLogs();
+  }catch(error){toast(error.message,true);}
+}
 function updateStatusPill(){const el=$('#top-status');if(!el)return;el.className=`top-state${S.pollError?' offline':''}`;el.innerHTML=`<i class="dot"></i>${S.pollError?'服务暂时不可用':'本地服务在线'}`;}
 const replyReasons={observing:'这条在和其他群友说话，已跳过',paused:'自动聊天已暂停',group_disabled:'本群未启用',qq_offline:'本群 QQ 连接离线',quiet_hours:'处于安静时段',cooldown:'回复冷却中',hourly_limit:'达到每小时发送上限',not_triggered:'未命中关键词或接话概率',waiting_cooldown:'已排队，冷却结束后回复',scheduled:'已收到，等待合并消息',generating:'正在生成回复',sent:'已成功发送',context_reset:'已重新应用人设',queue_expired:'等待超过 5 分钟，已取消旧回复',daily_budget:'今日剩余 Token 预算不足',settings_changed:'生成时设置变化，已取消',empty_response:'模型没有返回可发送内容',persona_too_large:'人设超过单次输入预算'};
 function hourlyUsage(groupId){const st=S.status.engine?.groups?.find(g=>g.id===groupId);return st?'最近 60 分钟：已回复 '+number(st.repliesThisHour)+' / '+number(st.hourlyLimit)+' 条':'最近 60 分钟：等待统计';}
@@ -191,7 +292,7 @@ function groupTurnSettings(g,p){
     +field('自动回复内容',p+'.reactionStyle',{options:[['normal','正常回答，表情可配文字'],['allow','允许单独发表情包或颜文字'],['only','仅发表情包或颜文字']],hint:'独立于判断概率和文字配图概率。启用「仅发」后，命中回复条件就直接发表情，无需调用聊天模型；没有可用图片时发颜文字。'})
     +'<div class="divider"></div>';
 }
-function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??35}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" value="${g.emojiProbability??35}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${toggle('允许自主引用回复',`${p}.quoteReply`,'引用当前会话近期的真实消息。')}${toggle('允许自主 @ 群成员',`${p}.allowMention`,'仅限当前会话近期发言成员，不支持 @ 全体。')}${toggle('允许自主戳一戳',`${p}.allowPoke`,'仅限当前会话近期发言成员，每次回复最多一次。')}${field('戳一戳最短间隔（秒）',`${p}.pokeIntervalSec`,{type:'number',min:60,max:86400})}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'利用同一次聊天模型请求生成语气，不额外调用一次模型；不能感知麦克风或房间环境。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'每次先从本地梗库随机选一条，再结合上面的主动聊天引导生成。每个会话避开最近成功发送的20个梗；库太小时允许复用。需要启用梗百科，不依赖自动思考梗开关，不额外调用模型。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
+function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??5}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" value="${g.emojiProbability??5}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${toggle('允许自主引用回复',`${p}.quoteReply`,'引用当前会话近期的真实消息。')}${toggle('允许自主 @ 群成员',`${p}.allowMention`,'仅限当前会话近期发言成员，不支持 @ 全体。')}${toggle('允许自主戳一戳',`${p}.allowPoke`,'仅限当前会话近期发言成员，每次回复最多一次。')}${field('戳一戳最短间隔（秒）',`${p}.pokeIntervalSec`,{type:'number',min:60,max:86400})}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'利用同一次聊天模型请求生成语气，不额外调用一次模型；不能感知麦克风或房间环境。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'每次先从本地梗库随机选一条，再结合上面的主动聊天引导生成。每个会话避开最近成功发送的20个梗；库太小时允许复用。需要启用梗百科，不依赖自动思考梗开关，不额外调用模型。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
 function personas(){
   const c=S.config;if(!c.personas.some(p=>p.id===S.personaId))S.personaId=c.personas[0]?.id;const index=c.personas.findIndex(p=>p.id===S.personaId),p=`personas.${index}`,persona=c.personas[index];
   return `${heading('PERSONALITY LIBRARY','人设管理','为不同的群创造不同的陪伴。人设会用于群聊、对话预览和对外 API。',button('新建人设','add-persona','plus','')+starterButton('personas'))}<div class="editor-layout"><section class="panel entity-list">${c.personas.map(item=>`<button class="entity ${item.id===S.personaId?'active':''}" data-action="select-persona" data-id="${esc(item.id)}"><div class="entity-icon">${esc(item.name.charAt(0)||'✦')}</div><div class="entity-copy"><strong>${esc(item.name)}</strong><small>${item.id===c.defaultPersonaId?'默认人设':esc(item.description||item.id)}</small></div></button>`).join('')}${button('新建人设','add-persona','plus','ghost entity-add')}</section><section class="panel">${persona?`${panelHead('人设详情','修改后点击右上角保存设置。',`<div class="inline-actions">${button('复制','duplicate-persona','copy','ghost small')}${button('删除','delete-persona','trash','ghost small')}</div>`)}<div class="form-grid">${field('名字',`${p}.name`)}<div class="field"><span>人设 ID</span><input value="${esc(persona.id)}" readonly><small>对外 API 可通过此 ID 指定人设。</small></div>${field('一句话介绍',`${p}.description`,{wide:true,placeholder:'例如：温柔但有主见，偶尔说点冷笑话。'})}${field('人设提示词',`${p}.prompt`,{type:'textarea',wide:true,cls:'prompt',placeholder:'写下它的性格、说话方式、偏好，以及你希望它记住的约定。',hint:'写清楚语气、关系与回复长度，通常比堆叠规则更省 Token。'})}${field('注入方式',`${p}.injectionMode`,{options:[['legacy','沿用旧规则 · 人设约 1–2 倍'],['single','前置一次 · 人设 1 倍（省用量）'],['double','前后各一次 · 人设约 2 倍（加强提醒）'],['tail','仅后置人设 · 约 1 倍'],['reminder','前置＋末尾简短提醒 · 1 倍＋少量提醒']],wide:true,hint:'倍数仅指基础人设文本；聊天记录、记忆和回复不翻倍。前后注入在同一次请求内完成，不是调用两次模型。仅后置：完整人设放在历史后；简短提醒：末尾重申遵守前文，不重复全文。Gemini 会将 system 消息合并，不能保证人设位于历史后。旧规则：新上下文后使用前后两份。'})}<div class="field wide" id="persona-token-summary">${personaTokenSummary(persona)}</div><h3>可塑性记忆</h3>${variablePersona(persona.id)}${variablePersonality(persona.id)}${legacyPersonality()}${field('表达温度',`${p}.temperature`,{type:'number',min:0,max:2,step:.1,hint:'通常 0.6–1.0 比较自然。不同模型支持范围可能不同。'})}<div class="field"><span>默认人设</span><select data-bind="defaultPersonaId"><option value="">不使用人设</option>${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===c.defaultPersonaId?'selected':''}>${esc(item.name)}</option>`).join('')}</select><small>新群与未指定人设的 API 请求默认使用。</small></div></div>${notice('人设只用于生成聊天内容。模型只能使用已开放的固定聊天功能和只读梗库查询，不能运行命令或任意读写电脑文件。')}`:empty('还没有人设','新建一个人设，写下它的名字与性格。','persona')}</section></div>`;
@@ -422,7 +523,20 @@ function ask({title,description='',fields='',confirm='确定',danger=false,setup
   return new Promise(resolve=>{const dialog=$('#dialog');dialog.innerHTML=`<form id="dialog-form"><h2>${esc(title)}</h2><p>${esc(description)}</p>${fields}<div class="dialog-actions"><button class="button secondary" type="button" data-dialog-cancel>取消</button><button class="button ${danger?'danger':''}" type="submit">${esc(confirm)}</button></div></form>`;const finish=value=>{dialog.close();dialog.oncancel=null;resolve(value);};dialog.oncancel=event=>{event.preventDefault();finish(null);};$('[data-dialog-cancel]',dialog).onclick=()=>finish(null);$('#dialog-form',dialog).onsubmit=event=>{event.preventDefault();finish(Object.fromEntries(new FormData(event.target)));};setup?.(dialog);dialog.showModal();});
 }
 function dialogField(label,name,{value='',placeholder='',required=true,type='text'}={}){return `<label class="field"><span>${esc(label)}</span><input name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}" type="${type}" ${required?'required':''}></label>`;}
-function newGroup(groupId,name){return {id:String(groupId),name:name||String(groupId),enabled:false,personaId:S.config.defaultPersonaId,providerId:S.config.defaultProviderId,replyMode:'smart',keywords:[S.config.bot.name],replyProbability:.08,turnCheckEnabled:false,turnCheckPercent:100,reactionStyle:'normal',cooldownSec:45,debounceSec:3,mentionReply:true,ignoreUserIds:[],maxRepliesPerHour:20,quietStart:'23:00',quietEnd:'08:00',proactive:{enabled:false,intervalMin:120,prompt:'自然地发起一个轻松话题。'},autoEmoji:true,autoVoice:false};}
+function newGroup(groupId,name){
+  return {
+    id:String(groupId),name:name||String(groupId),enabled:false,
+    personaId:S.config.defaultPersonaId,providerId:S.config.defaultProviderId,
+    replyMode:'smart',keywords:[S.config.bot.name],replyProbability:.08,
+    turnCheckEnabled:false,turnCheckPercent:100,reactionStyle:'allow',
+    multiReply:true,maxReplyMessages:3,sentenceSplit:true,
+    mentionReply:true,visionEnabled:true,autoEmoji:true,emojiProbability:5,
+    quoteReply:true,allowMention:true,allowPoke:true,autoVoice:false,
+    cooldownSec:45,debounceSec:3,ignoreUserIds:[],maxRepliesPerHour:20,
+    quietStart:'23:00',quietEnd:'08:00',
+    proactive:{enabled:false,intervalMin:120,prompt:'自然地发起一个轻松话题。'},
+  };
+}
 async function addGroup(){const result=await ask({title:'添加一个群聊',description:'添加后默认暂停，设置好回复策略并保存后再启用。',fields:dialogField('QQ群号','groupId',{placeholder:'输入数字群号'})+dialogField('群聊名称','name',{placeholder:'给这个群起个容易识别的名字',required:false}),confirm:'添加群聊'});if(!result)return;const groupId=result.groupId.trim();if(!/^[1-9]\d{0,19}$/.test(groupId))throw new Error('群号应为不以零开头的 1–20 位数字。');if(S.config.groups.some(g=>g.id===groupId))throw new Error('这个群已经添加过了。');S.config.groups.push(newGroup(groupId,result.name.trim()));S.groupId=groupId;markDirty();renderPage();}
 async function addPersona(){const result=await ask({title:'新建人设',description:'先给它一个名字，再慢慢写下它的性格。',fields:dialogField('人设名称','name',{placeholder:'例如：小星'}),confirm:'创建人设'});if(!result)return;const persona={id:id('persona'),name:result.name.trim(),description:'',prompt:'',temperature:.8,injectionMode:'single'};S.config.personas.push(persona);S.personaId=persona.id;markDirty();renderPage();}
 async function addProvider(){const result=await ask({title:'添加模型接口',description:'选择预设后，可以继续修改接口地址与模型名称。',fields:`<label class="field"><span>接口预设</span><select name="preset"><option value="deepseek">DeepSeek</option><option value="gemini">Google Gemini</option><option value="openai">OpenAI 兼容服务</option></select></label>`,confirm:'添加接口'});if(!result)return;const preset={deepseek:{name:'DeepSeek',type:'openai',baseUrl:'https://api.deepseek.com',model:'deepseek-flash'},gemini:{name:'Google Gemini',type:'gemini',baseUrl:'https://generativelanguage.googleapis.com/v1beta',model:'gemini-3.5-flash-lite'},openai:{name:'OpenAI 兼容接口',type:'openai',baseUrl:'https://api.openai.com/v1',model:'填写模型 ID'}}[result.preset];const provider={id:id(result.preset),...preset,apiKey:'',enabled:true};S.config.providers.push(provider);S.providerId=provider.id;markDirty();renderPage();}
@@ -1015,8 +1129,12 @@ async function openFunctionResult(index){
   if(!item)return;
   const [page,title,selector]=item.entry;
   $('#function-results').hidden=true;
-  await navigate(page);
-  if(!selector)return;
+  const navigation=navigate(page);
+  const revision=navigationRevision;
+  await navigation;
+  if(!selector||revision!==navigationRevision)return;
+  if(pageEntryMotion?.playState==='running')await pageEntryMotion.finished.catch(()=>{});
+  if(revision!==navigationRevision)return;
   const target=$(selector);
   if(!target){toast('已打开「'+item.page+'」。'+title+'需要先满足此页的使用条件。');return;}
   for(let parent=target.parentElement;parent;parent=parent.parentElement)if(parent.tagName==='DETAILS')parent.open=true;

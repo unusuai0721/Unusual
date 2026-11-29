@@ -127,3 +127,41 @@ html[data-theme=dark] {
 #function-results button:focus, #function-results button:hover { background: #2b8d7740; }
 #function-results small { display: block; opacity: .72; }
 .function-highlight { outline: 2px solid #278b76; outline-offset: 4px; border-radius: 4px; }
+
+
+/* Animate navigation on the workspace without shifting its layout. */
+.workspace { overflow-x: clip; }
+.nav-item {
+  transition: background-color 160ms ease, color 160ms ease, transform 160ms cubic-bezier(.2,.75,.25,1);
+}
+.nav-item svg { transition: transform 180ms cubic-bezier(.2,.75,.25,1); }
+.nav-item:active { transform: scale(.97); }
+.nav-item.active svg { transform: translateX(2px); }
+
+@keyframes settings-arrive {
+  0% { opacity: 0; transform: translateY(34px) scale(.84); }
+  62% { opacity: 1; transform: translateY(-7px) scale(1.045); }
+  83% { opacity: 1; transform: translateY(2px) scale(.99); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes settings-backdrop {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes settings-option-arrive {
+  0% { opacity: 0; transform: translateY(17px) scale(.93); }
+  74% { opacity: 1; transform: translateY(-3px) scale(1.02); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+#settings-dialog[open] { animation: settings-arrive 470ms cubic-bezier(.18,.65,.3,1); }
+#settings-dialog[open]::backdrop { animation: settings-backdrop 220ms ease-out; }
+#settings-dialog[open] .settings-grid > button { animation: settings-option-arrive 350ms ease-out 45ms backwards; }
+#settings-dialog[open] .settings-grid > button:nth-child(n+5) { animation-delay: 80ms; }
+#settings-dialog[open] .settings-grid > button:nth-child(n+9) { animation-delay: 115ms; }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-item,.nav-item svg { transition: none; transform: none; }
+  .nav-item:active,.nav-item.active svg { transform: none; }
+  #settings-dialog[open],#settings-dialog[open]::backdrop,
+  #settings-dialog[open] .settings-grid > button { animation: none; }
+}
