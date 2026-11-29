@@ -28,4 +28,27 @@ test('random proactive memes support tiny libraries and refuse disabled or empty
 function proactiveFixture(t){const f=engineFixture(t);const c=f.store.config;c.bot.enabled=true;c.groups=[{id:'123',enabled:true,personaId:'default',providerId:'deepseek',autoEmoji:false,cooldownSec:0,quietStart:'',quietEnd:'',proactive:{enabled:true,intervalMin:120,randomMeme:true,prompt:'发起一个网络热门抽象梗话题'}}];f.store.saveConfig(c);f.wiki.configure({autoThink:false});f.adapters.onebotCall=async()=>({message_id:'mock-proactive'});f.engine.start();return f;}
 test('each proactive generation injects a different local meme with one model call even when automatic prefetch is off',async t=>{const f=proactiveFixture(t);await f.engine.proactive('123');const first=f.store.getMeta('memewiki:proactive:123').last.title;await f.engine.proactive('123');const second=f.store.getMeta('memewiki:proactive:123').last.title;assert.notEqual(first,second);assert.equal(f.calls.length,2);for(const [i,title] of [first,second].entries()){assert.equal(f.calls[i].memeTool,false);assert.ok(f.calls[i].system.includes(title));assert.ok(f.calls[i].messages.some(m=>m.content.includes('不代表实时热榜')));}assert.equal(f.engine.status().groups[0].lastProactiveMeme.title,second);});
 test('failed proactive sends never enter the successfully-used random meme history',async t=>{const f=proactiveFixture(t);f.adapters.onebotCall=async()=>{throw Error('mock send failure');};await assert.rejects(()=>f.engine.proactive('123'),/failure/);assert.equal(f.store.getMeta('memewiki:proactive:123'),null);});
-test('disabled random-meme toggle preserves the existing proactive prompt behavior',async t=>{const f=proactiveFixture(t);const c=f.store.config;c.groups[0].proactive.randomMeme=false;f.store.saveConfig(c);await f.engine.proactive('123');assert.equal(f.store.getMeta('memewiki:proactive:123'),null);assert.ok(!f.calls[0].system.includes('[梗百科]'));assert.ok(!f.calls[0].messages.some(m=>m.content.includes('本次随机梗')));});
+test('turning random memes off stops all diary-style proactive lookup while keeping the configured prompt',async t=>{
+ const f=proactiveFixture(t);
+ const c=f.store.config;
+ c.groups[0].id='private:123456';
+ c.groups[0].proactive.prompt='康神开播了是什么梗';
+ f.store.saveConfig(c);
+ await f.engine.proactive('private:123456');
+ const earlier=f.store.getMeta('memewiki:proactive:private:123456');
+ assert.ok(earlier.last);
+ c.groups[0].proactive.randomMeme=false;f.store.saveConfig(c);
+ f.wiki.configure({autoThink:true,modelLookup:true});
+ const original=f.wiki.prefetch.bind(f.wiki);
+ f.wiki.prefetch=()=>assert.fail('proactive off must not prefetch from the dictionary');
+ await f.engine.proactive('private:123456');
+ const request=f.calls[1];
+ assert.equal(request.memeTool,false);
+ assert.ok(!request.system.includes('[梗百科]'));
+ assert.ok(!request.messages.some(m=>m.content.includes('本次随机梗')));
+ assert.ok(request.messages.some(m=>m.content==='康神开播了是什么梗'));
+ assert.deepEqual(f.store.getMeta('memewiki:proactive:private:123456'),earlier);
+ f.wiki.prefetch=original;
+ await f.engine.preview({message:'康神开播了是什么梗'});
+ assert.ok(f.calls[2].system.includes('康神开播了'));
+});

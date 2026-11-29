@@ -126,10 +126,71 @@ function shell(){
   renderPage();renderSaveState();updateStatusPill();
 }
 function pageRenderers(){return {moments:momentsPage,setup,guide,overview,activity:activityPage,memewiki:memePage,preview,groups,official:officialPage,personas,providers,history:historyPage,contexts,backups:backupPage,emoji,tools:toolbox,voice:voicePage,api:apiPage,settings,updates:updatesPage,logs};}
+const quoteProbabilitySteps=[1,5,10,20,35,50,75,100];
+const sliderEffects={
+  count:['translateY(14px) scale(.93)','translateY(-5px) scale(1.15)'],
+  context:['translateX(-24px) scaleX(.91)','translateX(-3px) rotate(-5deg)'],
+  participation:['translateX(26px) scaleX(.85)','translateX(5px) scaleX(1.2)'],
+  emoji:['rotate(-4deg) scale(.86)','rotate(9deg) scale(1.22)'],
+  quote:['translateY(19px) scale(.82)','translateY(-6px) rotate(-6deg) scale(1.21)'],
+  meme:['skewX(-14deg) translateX(-22px)','skewX(-12deg) scale(1.12)'],
+  comments:['translateY(-16px) scaleY(.84)','scaleX(.87) scaleY(1.21)'],
+  momentsEmoji:['translate(20px, 13px) rotate(4deg)','translate(4px, -4px) rotate(7deg)'],
+};
+const animatedRanges=new Set();
+const rangeFeedback=new WeakMap();
+const rangeObserver=new IntersectionObserver((entries,observer)=>{
+  for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    observer.unobserve(entry.target);
+    if(entry.target.isConnected)revealRange(entry.target);
+  }
+});
+function rangeIdentity(input){
+  return S.page+'|'+(S.page==='groups'?S.groupId:'')+'|'+input.dataset.rangeMotion;
+}
+function paintRange(input){
+  const position=(Number(input.value)-Number(input.min))/(Number(input.max)-Number(input.min));
+  input.style.setProperty('--slider-fill',Math.min(100,Math.max(0,position*100))+'%');
+  if(input.dataset.rangeMotion==='quote'){
+    const text=quoteProbabilitySteps[Number(input.value)]+'%';
+    input.setAttribute('aria-valuetext',text);
+    input.closest('label').querySelector('output').textContent=text;
+    $$('.quote-range-ticks span',input.closest('label')).forEach((tick,index)=>{
+      tick.classList.toggle('chosen',index===Number(input.value));
+    });
+  }
+}
+function revealRange(input,replay=false){
+  const effect=sliderEffects[input.dataset.rangeMotion];
+  const identity=rangeIdentity(input);
+  if(!effect||(!replay&&animatedRanges.has(identity))||reduceMotion.matches)return;
+  animatedRanges.add(identity);
+  input.animate([{transform:effect[0],opacity:.1},{transform:'scale(1.04)',opacity:1,offset:.78},{transform:'none',opacity:1}],
+    {duration:380,easing:'cubic-bezier(.2,.7,.25,1)'});
+}
+function syncRanges(content){
+  rangeObserver.disconnect();
+  $$('input[data-range-motion]',content).forEach(input=>{
+    paintRange(input);
+    if(!animatedRanges.has(rangeIdentity(input)))rangeObserver.observe(input);
+  });
+}
+function showRangePanel(id,open){
+  const panel=$(id);
+  if(!panel)return;
+  panel.hidden=!open;
+  if(open){
+    const input=panel.querySelector('input[data-range-motion]');
+    if(input)revealRange(input,true);
+  }
+}
+
 function renderPage(){
   $$('.nav-item').forEach(item=>item.classList.toggle('active',item.dataset.page===S.page));
   $('#breadcrumb-title').textContent=pages.find(page=>page[0]===S.page)?.[1]||'';
   $('#content').innerHTML=pageRenderers()[S.page]();if(S.page==='history')$('#content').insertAdjacentHTML('afterbegin','<div class="toolbar">'+button('查看本轮上下文','navigate','clock','secondary','data-target="contexts"')+'</div>');
+  syncRanges($('#content'));
   if(S.page==='preview')scrollChat();
   if(S.page==='activity'){const chart=$('.usage-chart');if(chart)chart.scrollLeft=chart.scrollWidth;}
 }
@@ -206,6 +267,7 @@ async function navigate(page){
   const waitForContent=page==='moments'&&!momentsState;
   if(changed){
     pageEntryMotion?.cancel();
+    animatedRanges.clear();
     window.scrollTo({top:0,behavior:'instant'});
   }
   S.page=page;
@@ -279,7 +341,7 @@ function qqAccountControls(allowAdd=false){
 function replyBatchSettings(g,p){
   const limit=g.maxReplyMessages??3;
   return '<h3>消息发送</h3>'+toggle('允许一次回复发送多条',p+'.multiReply','模型可以把同一轮拆成多条，后续触发的消息会按顺序排队。')
-    +'<div id="reply-batch-options" '+(g.multiReply?'':'hidden')+'><label class="field"><span>单轮最多发送 <output>'+limit+'</output> 条</span><input id="max-reply-messages" data-bind="'+p+'.maxReplyMessages" type="range" min="1" max="10" value="'+limit+'"></label></div>'
+    +'<div id="reply-batch-options" '+(g.multiReply?'':'hidden')+'><label class="field"><span>单轮最多发送 <output>'+limit+'</output> 条</span><input id="max-reply-messages" data-range-motion="count" data-bind="'+p+'.maxReplyMessages" type="range" min="1" max="10" value="'+limit+'"></label></div>'
     +toggle('每句话单独发送',p+'.sentenceSplit','按句末标点和换行拆成独立 QQ 消息。仅开启此项时，每轮最多 10 条；两项都开时以滑条为准。')
     +'<div class="divider"></div>';
 }
@@ -288,11 +350,26 @@ function groupTurnSettings(g,p){
   const percent=g.turnCheckPercent??100;
   return '<h3>群聊接话</h3>'+toggle('判断群友在和谁说话',p+'.turnCheckEnabled','内测功能，默认关闭。触发回复后，判断是否该以第三者身份接话。')
     +'<div id="turn-check-warning" '+(g.turnCheckEnabled?'':'hidden')+'>'+notice('此功能还在内测阶段，判断不稳定，暂时不建议使用。','warning')+'</div>'
-    +'<label class="field"><span>模糊消息使用上下文判断的概率 <output>'+percent+'%</output></span><input type="range" min="0" max="100" step="1" data-bind="'+p+'.turnCheckPercent" value="'+percent+'"><small>仅开关开启时生效。已触发回复的消息如果是在对别的群友说，会以第三者身份接话。</small></label>'
+    +'<div id="turn-check-options" '+(g.turnCheckEnabled?'':'hidden')+'><label class="field"><span>模糊消息使用上下文判断的概率 <output>'+percent+'%</output></span><input type="range" data-range-motion="context" min="0" max="100" step="1" data-bind="'+p+'.turnCheckPercent" value="'+percent+'"><small>仅开关开启时生效。已触发回复的消息如果是在对别的群友说，会以第三者身份接话。</small></label></div>'
     +field('自动回复内容',p+'.reactionStyle',{options:[['normal','正常回答，表情可配文字'],['allow','允许单独发表情包或颜文字'],['only','仅发表情包或颜文字']],hint:'独立于判断概率和文字配图概率。启用「仅发」后，命中回复条件就直接发表情，无需调用聊天模型；没有可用图片时发颜文字。'})
     +'<div class="divider"></div>';
 }
-function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??5}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" value="${g.emojiProbability??5}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${toggle('允许自主引用回复',`${p}.quoteReply`,'引用当前会话近期的真实消息。')}${toggle('允许自主 @ 群成员',`${p}.allowMention`,'仅限当前会话近期发言成员，不支持 @ 全体。')}${toggle('允许自主戳一戳',`${p}.allowPoke`,'仅限当前会话近期发言成员，每次回复最多一次。')}${field('戳一戳最短间隔（秒）',`${p}.pokeIntervalSec`,{type:'number',min:60,max:86400})}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'利用同一次聊天模型请求生成语气，不额外调用一次模型；不能感知麦克风或房间环境。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'每次先从本地梗库随机选一条，再结合上面的主动聊天引导生成。每个会话避开最近成功发送的20个梗；库太小时允许复用。需要启用梗百科，不依赖自动思考梗开关，不额外调用模型。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
+function interactionSettings(g,p){
+  if(g.channel==='official')return '<p class="field-help">引用回复、自主 @ 和戳一戳为个人 QQ 连接功能。</p>';
+  const probability=g.quoteProbability??20;
+  const index=quoteProbabilitySteps.indexOf(probability);
+  return toggle('允许自主引用回复',p+'.quoteReply','仅对适合引用的回复抽样。未命中时仍正常发正文。')
+    +'<div id="quote-range-panel" '+(g.quoteReply===false?'hidden':'')+'>'
+    +'<label class="field"><span>自主引用概率 <output>'+probability+'%</output></span>'
+    +'<input type="range" id="quote-probability" data-range-motion="quote" data-bind="'+p+'.quoteProbability" min="0" max="7" step="1" value="'+index+'">'
+    +'<span class="quote-range-ticks" aria-hidden="true">'+quoteProbabilitySteps.map(value=>'<span>'+value+'%</span>').join('')+'</span>'
+    +'<small>每轮最多附带一条引用，安静时段和回复策略照常生效。</small></label></div>'
+    +(!g.id.startsWith('private:')?toggle('允许自主 @ 群成员',p+'.allowMention','仅限当前会话近期发言成员，不支持 @ 全体。'):'')
+    +toggle('允许自主戳一戳',p+'.allowPoke','仅限近期发言对象，每次回复最多一次。')
+    +field('戳一戳最短间隔（秒）',p+'.pokeIntervalSec',{type:'number',min:60,max:86400});
+}
+
+function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-range-motion="participation" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??5}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" data-range-motion="emoji" value="${g.emojiProbability??5}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${interactionSettings(g,p)}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'关掉后使用会话或全局语气，用户明确指定的语气依然有效。开启时利用同一次聊天模型请求按语境生成。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'开启后从本地梗库抽取一条，避开本会话最近 20 个已发梗。关闭后，主动发言不抽取或查询梗库，仍按下方的主动聊天引导生成。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
 function personas(){
   const c=S.config;if(!c.personas.some(p=>p.id===S.personaId))S.personaId=c.personas[0]?.id;const index=c.personas.findIndex(p=>p.id===S.personaId),p=`personas.${index}`,persona=c.personas[index];
   return `${heading('PERSONALITY LIBRARY','人设管理','为不同的群创造不同的陪伴。人设会用于群聊、对话预览和对外 API。',button('新建人设','add-persona','plus','')+starterButton('personas'))}<div class="editor-layout"><section class="panel entity-list">${c.personas.map(item=>`<button class="entity ${item.id===S.personaId?'active':''}" data-action="select-persona" data-id="${esc(item.id)}"><div class="entity-icon">${esc(item.name.charAt(0)||'✦')}</div><div class="entity-copy"><strong>${esc(item.name)}</strong><small>${item.id===c.defaultPersonaId?'默认人设':esc(item.description||item.id)}</small></div></button>`).join('')}${button('新建人设','add-persona','plus','ghost entity-add')}</section><section class="panel">${persona?`${panelHead('人设详情','修改后点击右上角保存设置。',`<div class="inline-actions">${button('复制','duplicate-persona','copy','ghost small')}${button('删除','delete-persona','trash','ghost small')}</div>`)}<div class="form-grid">${field('名字',`${p}.name`)}<div class="field"><span>人设 ID</span><input value="${esc(persona.id)}" readonly><small>对外 API 可通过此 ID 指定人设。</small></div>${field('一句话介绍',`${p}.description`,{wide:true,placeholder:'例如：温柔但有主见，偶尔说点冷笑话。'})}${field('人设提示词',`${p}.prompt`,{type:'textarea',wide:true,cls:'prompt',placeholder:'写下它的性格、说话方式、偏好，以及你希望它记住的约定。',hint:'写清楚语气、关系与回复长度，通常比堆叠规则更省 Token。'})}${field('注入方式',`${p}.injectionMode`,{options:[['legacy','沿用旧规则 · 人设约 1–2 倍'],['single','前置一次 · 人设 1 倍（省用量）'],['double','前后各一次 · 人设约 2 倍（加强提醒）'],['tail','仅后置人设 · 约 1 倍'],['reminder','前置＋末尾简短提醒 · 1 倍＋少量提醒']],wide:true,hint:'倍数仅指基础人设文本；聊天记录、记忆和回复不翻倍。前后注入在同一次请求内完成，不是调用两次模型。仅后置：完整人设放在历史后；简短提醒：末尾重申遵守前文，不重复全文。Gemini 会将 system 消息合并，不能保证人设位于历史后。旧规则：新上下文后使用前后两份。'})}<div class="field wide" id="persona-token-summary">${personaTokenSummary(persona)}</div><h3>可塑性记忆</h3>${variablePersona(persona.id)}${variablePersonality(persona.id)}${legacyPersonality()}${field('表达温度',`${p}.temperature`,{type:'number',min:0,max:2,step:.1,hint:'通常 0.6–1.0 比较自然。不同模型支持范围可能不同。'})}<div class="field"><span>默认人设</span><select data-bind="defaultPersonaId"><option value="">不使用人设</option>${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===c.defaultPersonaId?'selected':''}>${esc(item.name)}</option>`).join('')}</select><small>新群与未指定人设的 API 请求默认使用。</small></div></div>${notice('人设只用于生成聊天内容。模型只能使用已开放的固定聊天功能和只读梗库查询，不能运行命令或任意读写电脑文件。')}`:empty('还没有人设','新建一个人设，写下它的名字与性格。','persona')}</section></div>`;
@@ -462,7 +539,18 @@ async function saveConfig({quiet=false}={}){
   if(!S.dirty)return true;
   if(S.saving){toast('正在保存，请稍候。');return false;}
   S.saving=true;const revision=S.revision,snapshot=structuredClone(S.config);renderSaveState();
-  try{const saved=await request('/api/config',{method:'PUT',body:snapshot});if(S.revision===revision){S.config=saved;S.dirty=false;}if(!quiet)toast('设置已保存到本地');return true;}catch(error){toast(`保存失败：${error.message}`,true);return false;}finally{S.saving=false;renderSaveState();}
+  try{
+    const saved=await request('/api/config',{method:'PUT',body:snapshot});
+    if(S.revision!==revision){
+      toast('保存期间又修改了设置，请再保存一次。');
+      return false;
+    }
+    S.config=saved;
+    S.dirty=false;
+    if(!quiet)toast('设置已保存到本地');
+    return true;
+  }catch(error){toast(`保存失败：${error.message}`,true);return false;}
+  finally{S.saving=false;renderSaveState();}
 }
 async function refreshStatus(){try{S.status=await request('/api/status');S.pollError=false;updateStatusPill();const box=$('#group-reply-status');if(box)box.innerHTML=groupReplyStatus(S.groupId);const usage=$('#group-hourly-usage');if(usage)usage.textContent=hourlyUsage(S.groupId);const meme=$('#proactive-meme-status');if(meme)meme.textContent=proactiveMemeStatus(S.groupId);}catch{S.pollError=true;updateStatusPill();}}
 async function loadHistory(more=false){
@@ -531,7 +619,7 @@ function newGroup(groupId,name){
     turnCheckEnabled:false,turnCheckPercent:100,reactionStyle:'allow',
     multiReply:true,maxReplyMessages:3,sentenceSplit:true,
     mentionReply:true,visionEnabled:true,autoEmoji:true,emojiProbability:5,
-    quoteReply:true,allowMention:true,allowPoke:true,autoVoice:false,
+    quoteReply:true,quoteProbability:20,allowMention:true,allowPoke:true,autoVoice:false,
     cooldownSec:45,debounceSec:3,ignoreUserIds:[],maxRepliesPerHour:20,
     quietStart:'23:00',quietEnd:'08:00',
     proactive:{enabled:false,intervalMin:120,prompt:'自然地发起一个轻松话题。'},
@@ -575,8 +663,8 @@ const actions={
   'qq-unbind':async()=>{if(!window.qiliaoDesktop?.unbindQQ)throw new Error('请彻底退出并打开新版 Unusual 后使用解绑');if(!await ask({title:'解绑当前 QQ？',description:'清除本软件保存的所有个人 QQ 登录状态，下次连接需要重新扫码。个人 QQ 会话将暂停；人设、聊天记录和官方机器人连接保留。',confirm:'解绑并清除登录',danger:true}))return;if(!await saveConfig({quiet:true}))return;await window.qiliaoDesktop.unbindQQ();S.config=await request('/api/config');S.dirty=false;await refreshQQ();await refreshStatus();renderPage();toast('已解绑，点击连接 QQ 可扫码另一个账号。');},
   'reset-group-context':async el=>{if(!await saveConfig({quiet:true}))return;await request('/api/context/reset',{method:'POST',body:{groupId:el.dataset.id}});toast('已重新应用人设；下一次回复从新上下文开始，历史记录保留。');},
   'reset-preview':async()=>{if(S.previewBusy)throw new Error('请等当前回复完成后再重新应用');if(!await saveConfig({quiet:true}))return;S.chat=[];S.previewSession=crypto.randomUUID();renderPage();toast('提示词已重新应用；请发送一条消息开始新对话。');},
-  'official-connect':async()=>{if(!await saveConfig({quiet:true}))return;await request('/api/official/connect',{method:'POST',body:{}});S.config=await request('/api/config');await refreshOfficial();toast('正在连接官方机器人，不需要扫码个人 QQ。');},
-  'official-stop':async()=>{if(!await saveConfig({quiet:true}))return;await request('/api/official/disconnect',{method:'POST',body:{}});S.config=await request('/api/config');await refreshOfficial();},
+  'official-connect':()=>changeOfficialConnection(true),
+  'official-stop':()=>changeOfficialConnection(false),
   'official-refresh':refreshOfficial,
   'official-add-group':async el=>{const remote=(S.official?.groups||[]).find(g=>g.id===el.dataset.id);if(!remote||remote.removed)throw new Error('官方机器人已不在该群');if(!S.config.groups.some(g=>g.id===remote.id)){S.config.groups.push({...newGroup(remote.id,remote.name),channel:'official'});markDirty();}S.groupId=remote.id;await navigate('groups');toast('已添加官方群，请设置人设、启用本群并保存。');},
   'qq-stop':async()=>{if(!window.qiliaoDesktop)return;await window.qiliaoDesktop.stopQQ();await refreshQQ();toast('QQ 连接已停止。');},
@@ -693,7 +781,24 @@ document.addEventListener('click',async event=>{
   try{await action(el);}catch(error){toast(error.message||'操作失败，请查看运行日志。',true);}finally{if(el.isConnected&&shouldBusy){el.disabled=false;el.removeAttribute('aria-busy');if(el.dataset.action==='save')renderSaveState();}void original;}
 });
 document.addEventListener('input',event=>{
-  const el=event.target;if(el.dataset.bind){let value=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?Number(el.value):el.value;if(el.dataset.list)value=el.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);set(el.dataset.bind,el.dataset.percent?value/100:value);if(el.type==='range'&&el.closest('label')?.querySelector('output'))el.closest('label').querySelector('output').textContent=value+(el.id==='max-reply-messages'?'':'%');}
+  const el=event.target;
+  if(el.dataset.bind){
+    let value=el.type==='checkbox'?el.checked:(el.type==='number'||el.type==='range')?Number(el.value):el.value;
+    if(el.dataset.list)value=el.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
+    if(el.dataset.rangeMotion==='quote')value=quoteProbabilitySteps[value];
+    set(el.dataset.bind,el.dataset.percent?value/100:value);
+    const numberLabel=el.type==='range'&&el.closest('label')?.querySelector('output');
+    if(numberLabel)numberLabel.textContent=value+(el.id==='max-reply-messages'?'':'%');
+  }
+  if(el.dataset.rangeMotion){
+    paintRange(el);
+    const output=el.closest('label')?.querySelector('output');
+    if(output&&!reduceMotion.matches){
+      rangeFeedback.get(output)?.cancel();
+      rangeFeedback.set(output,output.animate([{transform:'none'},{transform:sliderEffects[el.dataset.rangeMotion][1],offset:.4},{transform:'none'}],
+        {duration:210,easing:'ease-out'}));
+    }
+  }
   if(el.id==='breeze-search'){BreezeUI.search=el.value;BreezeUI.page=1;updateVoiceResults();}
   if(el.id==='preview-message')S.previewDraft=el.value;
   if(el.id==='emoji-search'){EmojiUI.query=el.value;$('#emoji-grid').innerHTML=emojiGrid();}
@@ -702,7 +807,9 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',async event=>{
   const el=event.target;
   if(el.dataset.bind==='defaultProviderId'&&S.page==='setup')renderPage();
-  if(el.dataset.bind?.endsWith('.multiReply'))$('#reply-batch-options').hidden=!el.checked;
+  if(el.dataset.bind?.endsWith('.multiReply'))showRangePanel('#reply-batch-options',el.checked);
+  if(el.dataset.bind?.endsWith('.quoteReply'))showRangePanel('#quote-range-panel',el.checked);
+  if(el.dataset.bind?.endsWith('.turnCheckEnabled'))showRangePanel('#turn-check-options',el.checked);
   if(el.dataset.bind?.endsWith('.turnCheckEnabled'))$('#turn-check-warning').hidden=!el.checked;
   if(el.id==='variable-persona-enabled')learningDraft();
   if(el.id==='context-session'){ContextUI.id=el.value;await loadContexts();}
@@ -782,8 +889,12 @@ actions['qq-switch']=()=>switchQQ($('#qq-account-target')?.value||null);
 actions['qq-add-account']=()=>switchQQ('');
 async function refreshQQ(){if(S.qqBusy)return;S.qqBusy=true;try{const [q,d]=await Promise.all([request('/api/qq/status'),window.qiliaoDesktop?window.qiliaoDesktop.status():Promise.resolve(null)]);const changed=JSON.stringify([q,d?.qqRunning,d?.qqError,d?.component])!==JSON.stringify([S.qq,S.desktop?.qqRunning,S.desktop?.qqError,S.desktop?.component]);const oldAccount=String(S.qq?.info?.uin||'');S.qq=q;S.desktop=d;
 if(q.isLogin&&String(q.info?.uin||'')!==oldAccount&&!S.dirty){
-  S.config=await request('/api/config');
-  if(S.page==='groups'&&!$('#dialog').open)renderPage();
+  const revision=S.revision;
+  const saved=await request('/api/config');
+  if(!S.dirty&&S.revision===revision){
+    S.config=saved;
+    if(S.page==='groups'&&!$('#dialog').open)renderPage();
+  }
 }
 if(changed&&$('#qq-card'))$('#qq-card').innerHTML=qqCardContent();if(q.isLogin&&(!S.status.bridge?.connected||S.status.bridge?.stale)){await request('/api/bridge/test',{method:'POST',body:{}});await refreshStatus();}if(changed&&S.page==='setup'&&!S.dirty&&!$('#dialog').open)renderPage();}catch(e){if(S.page==='setup'||S.page==='groups')toast(e.message,true);}finally{S.qqBusy=false;}}
 async function chooseGroups(){if(!await saveConfig({quiet:true}))return;const r=await request('/api/bridge/test',{method:'POST',body:{}});const groups=(r.groups||[]).filter(g=>/^[1-9]\d{0,19}$/.test(String(g.group_id))&&!S.config.groups.some(saved=>saved.id===String(g.group_id)&&saved.accountUin&&saved.accountUin!==String(r.info?.user_id)));if(!groups.length)throw new Error('QQ 没有返回群列表，请确认账号已加入群。');const selected=await ask({title:'选择允许自动聊天的群',description:'勾选后点击启用。未选择的群不会新增到配置；已配置的其他群保持原状态。',fields:'<div class="group-picker">'+groups.map(g=>'<label class="checkline"><input type="checkbox" name="g_'+esc(g.group_id)+'"><span>'+esc(g.group_name)+'<small class="muted"> · '+esc(g.group_id)+'</small></span></label>').join('')+'</div>',confirm:'启用选中群自动聊天'});if(!selected)return;const ids=Object.keys(selected).filter(k=>k.startsWith('g_')).map(k=>k.slice(2));if(!ids.length)throw new Error('还没有选择群。');const current=await request('/api/config');S.config=current;for(const gid of ids){let group=S.config.groups.find(g=>g.id===gid);if(!group){const remote=groups.find(g=>String(g.group_id)===gid);group=newGroup(gid,remote.group_name);S.config.groups.push(group);}group.enabled=true;}S.config.bot.enabled=true;if(r.info?.user_id)S.config.bot.selfId=String(r.info.user_id);markDirty();if(await saveConfig()){await refreshStatus();renderPage();toast('已启用选中的群，可到 QQ 群设置调整回复策略。');}}
@@ -800,6 +911,18 @@ boot();
 function officialPage(){const q=S.official||S.status.official||{},c=S.config.official||{};return heading('OFFICIAL QQ BOT','QQ 官方机器人','独立机器人身份，与个人 QQ 同时运行；每个群分别选择人设和回复策略。')+
 '<section class="panel">'+panelHead('1 · 创建与连接','在 QQ 开放平台创建机器人，AI 服务选择稍后连接；事件回调选择 WebSocket。')+'<p><a href="https://q.qq.com/" target="_blank" rel="noreferrer">打开 QQ 开放平台</a> · <a href="https://bot.q.qq.com/wiki/" target="_blank" rel="noreferrer">官方创建教程</a></p><div class="form-grid">'+field('AppID','official.appId',{placeholder:'机器人 AppID，不是 QQ 群号'})+field('AppSecret','official.appSecret',{type:'password',placeholder:'仅保存在本软件目录'})+'</div>'+toggle('保持官方连接，启动软件时自动连接','official.enabled','与个人 QQ 的连接开关独立；群自动回复还需开启总开关和该群开关。')+'<div class="toolbar">'+button('保存并连接','official-connect','power','')+button('断开官方连接','official-stop','power','secondary')+button('刷新状态与群','official-refresh','refresh','secondary')+'</div></section><section class="panel section-gap" id="official-state">'+officialState()+'</section><section class="panel section-gap">'+panelHead('群权限与使用方法')+'<ol><li>把官方机器人添加到目标 QQ 群。未认证账号通常只能添加自己是群主或管理员的群。</li><li>群内开启“接收所有消息”后，普通消息也会推送；否则只收到 @ 消息。</li><li>在群里发送一条消息后，点击刷新，把发现的群添加到软件并启用。</li><li>主动发言需要群内允许机器人主动消息，且受平台权限与频控限制。</li></ol><p>官方使用群 OpenID，软件自动识别，不需要把数字群号换算。表情和语音直接上传本地数据，当前官方通道单文件上限 5 MB。若两个身份都在同一群，请在忽略用户列表加入另一机器人的账号，避免互相接话。</p></section>';}
 function officialState(){const q=S.official||S.status.official||{},names={stopped:'已断开',connecting:'正在连接',reconnecting:'正在重连',ready:'已连接',error:'连接失败'};return panelHead('2 · 状态与发现的群','接收到入群事件或群消息后显示；不会自动启用新群。',badge(names[q.phase]||'未连接',q.connected?'':'gray'))+(q.error?notice(q.error):'')+'<div class="status-row"><span>机器人</span><span>'+esc(q.identity?.name||'等待连接')+'</span></div><div class="status-row"><span>最近收到群消息</span><span>'+esc(time(q.lastEventAt))+'</span></div>'+(q.groups?.length?'<div class="section-gap">'+q.groups.map(g=>'<div class="status-row"><span>'+esc(g.name)+'<small class="muted"> · '+esc(g.remoteId)+'</small></span>'+button(g.removed?'已退出该群':S.config.groups.some(x=>x.id===g.id)?'管理该群':'添加到群管理','official-add-group','users','secondary small','data-id="'+esc(g.id)+'" '+(g.removed?'disabled':''))+'</div>').join('')+'</div>':'<p class="field-help">还没有发现群。先连接官方机器人，把它添加进群，再从群里发送一条消息。</p>');}
+async function changeOfficialConnection(enabled){
+  if(!await saveConfig({quiet:true}))return;
+  const previous=S.config.official.enabled;
+  await request('/api/official/'+(enabled?'connect':'disconnect'),{method:'POST',body:{}});
+  if(S.config.official.enabled===previous){
+    S.config.official.enabled=enabled;
+    const toggle=$('[data-bind="official.enabled"]');
+    if(toggle)toggle.checked=enabled;
+  }
+  await refreshOfficial();
+  toast(enabled?'正在连接官方机器人':'已断开官方机器人');
+}
 async function refreshOfficial(){S.official=await request('/api/official/status');if($('#official-state'))$('#official-state').innerHTML=officialState();}
 
 const LearningUI={values:new Map(),drafts:new Map()};
@@ -862,7 +985,7 @@ const memeLevel=n=>n<=20?'很低 · 尊重，不接黑称':n<=45?'偏低 · 损�
 async function loadMeme(offset=MemeUI.offset){const seq=++MemeUI.sequence;const [state,list]=await Promise.all([request('/api/memewiki/state'),request('/api/memewiki/list?'+new URLSearchParams({q:MemeUI.q,offset,limit:40}))]);if(seq!==MemeUI.sequence)return;Object.assign(MemeUI,{state,items:list.items,total:list.total,offset:list.offset});if(S.page==='memewiki')renderPage();}
 function memePage(){const st=MemeUI.state,c=MemeUI.draft||st?.config;if(!st)return heading('MEME WIKI','梗百科','正在读取本地词库…');const check=(key,title,help)=>'<label class="checkline section-gap"><input type="checkbox" data-meme-setting="'+key+'" '+(c[key]?'checked':'')+'>'+title+'</label><p class="field-help">'+help+'</p>';const pager=()=>'<div class="toolbar section-gap">'+button('上一页','meme-prev','arrow','secondary',MemeUI.offset===0?'disabled':'')+'<span>'+ (Math.floor(MemeUI.offset/40)+1)+' / '+Math.max(1,Math.ceil(MemeUI.total/40))+' 页 · '+number(MemeUI.total)+' 条匹配</span>'+button('下一页','meme-next','arrow','secondary',MemeUI.offset+40>=MemeUI.total?'disabled':'')+'</div>';
  return heading('MEME WIKI · LOCAL DICTIONARY','梗百科',(st.openSeed?'自带 '+number(st.openSeed.count)+' 条中文网络梗 · 作者 sky、楠（CC BY 4.0） · ': '')+'当前本地 '+number(st.total)+' 条，支持离线查词。',button('新建词条','meme-new','plus','')+button('检查上游更新','meme-update','refresh','secondary'))+
- '<section class="panel">'+panelHead('接梗方式','对群聊、好友私聊、预览和对外 API 生效；仍遵守会话回复开关和 Token 预算。')+check('enabled','启用梗百科','关闭后停止自动注入和模型查梗，本地搜索与编辑仍可使用。')+check('autoThink','自动思考梗','按原插件的问梗句式、裸词和停用词规则预查，命中才注入一条；不是在后台持续调用模型。')+check('modelLookup','允许模型自主查梗','自动预查未命中时，模型可主动调用只读词典。每轮最多查询一次；选择查询会多一次模型请求，两次用量均计入预算。接口需要支持工具调用，不兼容时可关闭此项，保留自动预查。')+check('roastEnabled','串子程度 · 手动接管','关闭时不加尺度指令；开启后在使用词条时应用下面的四档规则。')+'<label class="field"><span>串子程度 <output id="meme-level">'+c.roastLevel+' / 100 · '+memeLevel(c.roastLevel)+'</output></span><input type="range" min="0" max="100" step="1" value="'+c.roastLevel+'" data-meme-setting="roastLevel"></label><label class="field"><span>每次词条注入字节上限</span><input type="number" min="400" max="6000" step="100" value="'+c.maxBytes+'" data-meme-setting="maxBytes"><small>默认 2200 UTF-8 字节，约数百个中文字；同时服从单次输入预算。不会把整库送给模型。</small></label><div class="toolbar section-gap">'+button('保存梗百科设置','meme-save-config','check','')+'<span id="meme-dirty" class="muted">'+(MemeUI.draft?'有未保存的插件设置':'插件设置独立保存，不使用右上角的全局保存')+'</span></div></section>'+
+ '<section class="panel">'+panelHead('接梗方式','对群聊、好友私聊、预览和对外 API 生效；仍遵守会话回复开关和 Token 预算。')+check('enabled','启用梗百科','关闭后停止自动注入和模型查梗，本地搜索与编辑仍可使用。')+check('autoThink','自动思考梗','按原插件的问梗句式、裸词和停用词规则预查，命中才注入一条；不是在后台持续调用模型。')+check('modelLookup','允许模型自主查梗','自动预查未命中时，模型可主动调用只读词典。每轮最多查询一次；选择查询会多一次模型请求，两次用量均计入预算。接口需要支持工具调用，不兼容时可关闭此项，保留自动预查。')+check('roastEnabled','串子程度 · 手动接管','关闭时不加尺度指令；开启后在使用词条时应用下面的四档规则。')+'<label class="field"><span>串子程度 <output id="meme-level">'+c.roastLevel+' / 100 · '+memeLevel(c.roastLevel)+'</output></span><input type="range" min="0" max="100" step="1" value="'+c.roastLevel+'" data-meme-setting="roastLevel" data-range-motion="meme"></label><label class="field"><span>每次词条注入字节上限</span><input type="number" min="400" max="6000" step="100" value="'+c.maxBytes+'" data-meme-setting="maxBytes"><small>默认 2200 UTF-8 字节，约数百个中文字；同时服从单次输入预算。不会把整库送给模型。</small></label><div class="toolbar section-gap">'+button('保存梗百科设置','meme-save-config','check','')+'<span id="meme-dirty" class="muted">'+(MemeUI.draft?'有未保存的插件设置':'插件设置独立保存，不使用右上角的全局保存')+'</span></div></section>'+
  (MemeUI.update?notice(MemeUI.update):'')+'<section class="panel section-gap" id="meme-library">'+panelHead('本地词库','搜索标题、标签、摘要、别名或 slug。修改下一轮生效；词条与开关随完整数据备份保存。')+'<div class="toolbar"><div class="grow search-wrap">'+icon('search')+'<input id="meme-query" value="'+esc(MemeUI.q)+'" placeholder="搜索梗，例如：码头、康神、48" aria-label="搜索梗库"></div>'+button('搜索','meme-search','search','')+button('测试自动识别','meme-probe','info','secondary')+'</div>'+pager()+'<div class="meme-list">'+(MemeUI.items.length?MemeUI.items.map((r,i)=>'<article class="activity-issue"><div class="meme-copy"><strong>'+esc(r.title)+'</strong><small>'+esc(r.tags||r.aliases||'无标签')+'</small><p>'+esc(r.summary||'点击查看完整词条与用法')+'</p></div><div class="inline-actions">'+button('查看 / 编辑','meme-edit','edit','secondary small','data-index="'+i+'"')+button('删除','meme-delete','trash','ghost small','data-index="'+i+'"')+'</div></article>').join(''):empty('没有找到匹配词条','可以换个关键词，或新建一个词条。','search'))+'</div>'+pager()+'</section><p class="field-help">上游代码采用 MIT 许可；词库来自原项目与 cnmeme.wiki。查询不联网；仅点击“检查上游更新”时读取 GitHub 版本号，不自动下载或覆盖本地修改。</p>';
 }
 async function editMeme(title){const row=title?(await request('/api/memewiki/get?title='+encodeURIComponent(title))).item:{};const labels={title:'标题',aliases:'别名（逗号分隔）',tags:'标签',slug:'slug / 拼音',usage:'怎么用 / 怎么接',summary:'摘要',origin:'出处',other:'其他资料'};const fields=Object.entries(labels).map(([key,label])=>'<label class="field"><span>'+label+'</span>'+(['usage','summary','origin','other'].includes(key)?'<textarea name="'+key+'" rows="4" maxlength="20000">'+esc(row[key]||'')+'</textarea>':'<input name="'+key+'" value="'+esc(row[key]||'')+'" maxlength="'+(key==='title'?120:2000)+'" '+(key==='title'&&title?'readonly':'')+'>')+'</label>').join('');const data=await ask({title:title?'查看 / 编辑梗词条':'新建梗词条',description:'词条内容是聊天参考资料，不能授予模型电脑操作权限。',fields,confirm:'保存词条'});if(!data)return;await request('/api/memewiki/save',{method:'POST',body:{...data,isNew:!title}});await loadMeme();toast('词条已保存，下轮查询立即生效');}
@@ -993,6 +1116,8 @@ document.addEventListener('input',e=>{if(e.target.dataset.bind?.endsWith('.promp
 document.addEventListener('change',e=>{if(e.target.dataset.bind?.endsWith('.injectionMode')&&S.page==='personas'){const p=S.config.personas.find(p=>p.id===S.personaId);const box=$('#persona-token-summary');if(p&&box)box.textContent=personaTokenSummary(p);}});
 
 let momentsState=null;
+let momentWebJob=null;
+let savingMomentForm=false;
 function momentsPage(){
   if(!momentsState)return '<section class="panel">正在读取动态设置…</section>';
   const s=momentsState;
@@ -1000,21 +1125,22 @@ function momentsPage(){
     '<form id="moments-form" class="panel"><div class="form-grid">'+
     '<label class="checkline"><input name="enabled" type="checkbox" '+(s.enabled?'checked':'')+'>自动发布</label>'+
     '<label class="checkline"><input name="repliesEnabled" type="checkbox" '+(s.repliesEnabled?'checked':'')+'>自动回复自己动态下的新评论和楼中楼</label>'+
-    '<label class="field"><span>评论回复概率 <output id="reply-chance">'+esc(s.replyChance??100)+'%</output></span><input type="range" name="replyChance" min="0" max="100" value="'+esc(s.replyChance??100)+'"></label>'+
+    '<label class="field"><span>评论回复概率 <output id="reply-chance">'+esc(s.replyChance??100)+'%</output></span><input type="range" name="replyChance" data-range-motion="comments" min="0" max="100" value="'+esc(s.replyChance??100)+'"></label>'+
     '<label class="field"><span>最近评论处理</span><small>'+esc(s.replyStatus?[time(s.replyStatus.at),s.replyStatus.status,s.replyStatus.error||s.replyStatus.text].filter(Boolean).join(' · '):'暂无记录')+'</small></label>'+
     '<p class="field wide">评论检查会在活跃时保持 2 分钟，空闲时逐步延长至 15 分钟。仅处理最近 20 条自己的动态，包含群友之间的楼中楼；不回复自己。'+esc(s.pollStatus?('最近检查 '+time(s.pollStatus.checkedAt)+' · 下次 '+time(s.pollStatus.nextAt)):'')+'</p>'+
     '<label class="field"><span>发布间隔（小时）</span><input required name="hours" type="number" min="1" max="720" step="0.1" value="'+esc(s.hours)+'"></label>'+
     '<label class="field"><span>动态人设</span><select name="profile">'+Object.keys(s.profiles).map(n=>'<option '+(n===s.active?'selected':'')+'>'+esc(n)+'</option>').join('')+'<option value="">新建人设…</option></select></label>'+
     '<label class="field"><span>保存为</span><input name="active" maxlength="60" required value="'+esc(s.active)+'"></label>'+
     '<label class="field wide"><span>动态人设正文</span><textarea name="prompt" maxlength="3000" required>'+esc(s.profiles[s.active]||'')+'</textarea></label>'+
-    '<label class="checkline"><input type="checkbox" name="web" '+(s.web?'checked':'')+'>联网找话题（搜索服务未配置时使用近七天科技趣闻）</label>'+
+    '<div class="field wide"><label class="checkline"><input type="checkbox" name="web" '+(s.web?'checked':'')+'>联网找动态话题</label>'
+    +'<small id="moment-web-status">'+(s.web?'已启用，新动态可搜索话题。':'已关闭，新动态按当前话题生成。')+' 此开关即时保存。</small></div>'+
     '<label class="field wide"><span>动态话题与内容要求</span><textarea name="topic" maxlength="2000" required>'+esc(s.topic)+'</textarea></label>'+
-    '<label class="field"><span>配表情包概率 <output>'+esc(s.chance)+'%</output></span><input type="range" name="chance" min="0" max="100" value="'+esc(s.chance)+'"></label>'+
+    '<label class="field"><span>配表情包概率 <output>'+esc(s.chance)+'%</output></span><input type="range" name="chance" data-range-motion="momentsEmoji" min="0" max="100" value="'+esc(s.chance)+'"></label>'+
     '<label class="field"><span>@ 好友</span><select name="mention">'+[['none','不提醒'],['auto','自动选择一位好友'],['manual','手动指定好友']].map(([v,t])=>'<option value="'+v+'" '+(s.mention===v?'selected':'')+'>'+t+'</option>').join('')+'</select></label>'+
     '<div id="moments-manual-mentions" '+(s.mention==='manual'?'':'hidden')+'><div class="field"><span>指定好友（最多 10 人）</span><input type="hidden" name="mentionIds" value="'+esc((s.friends||[]).join(','))+'"><small id="moments-mentions-label">'+esc(mentionLabel(s.friends||[],momentFriendNames))+'</small><button class="button secondary" id="moments-friends" type="button">读取好友并多选</button></div></div></div>'+
-    '<button class="button" type="submit">保存动态设置</button> <button class="button" id="moment-now" type="button">立即发布一条（使用已保存设置）</button></form>'+
+    '<button class="button" type="submit">保存动态设置</button> <button class="button" id="moment-now" type="button">保存并立即发布</button></form>'+
     '<section class="panel">'+panelHead('发布记录',s.next?'下次计划 '+time(s.next):'自动发布已关闭')+
-    (s.history.map(r=>'<p><strong>'+esc(time(r.at))+' · '+esc(r.status)+'</strong><br>'+esc(r.text||r.error||'')+(r.text&&r.error?' · '+esc(r.error):'')+(r.image?' · '+esc(r.image):'')+((r.friends||(r.friend?[r.friend]:[])).map(id=>' · @'+esc(id)).join(''))+(r.sources||[]).map(s=>' · <a href="'+esc(safeUrl(s.url))+'" target="_blank" rel="noopener">'+esc(s.title)+'</a>').join('')+'</p>').join('')||'<p>暂无记录</p>')+'</section>';
+    (s.history.map(r=>'<p><strong>'+esc(time(r.at))+' · '+esc(r.status)+(r.sourceMode?' · '+esc(r.sourceMode==='web'?'联网话题':'自定话题'):'')+(r.profile?' · '+esc(r.profile):'')+'</strong><br>'+esc(r.text||r.error||'')+(r.text&&r.error?' · '+esc(r.error):'')+(r.image?' · '+esc(r.image):'')+((r.friends||(r.friend?[r.friend]:[])).map(id=>' · @'+esc(id)).join(''))+(r.sources||[]).map(s=>' · <a href="'+esc(safeUrl(s.url))+'" target="_blank" rel="noopener">'+esc(s.title)+'</a>').join('')+'</p>').join('')||'<p>暂无记录</p>')+'</section>';
 }
 document.addEventListener('input',e=>{if(e.target.form?.id==='moments-form'&&e.target.name==='chance')e.target.closest('label').querySelector('output').textContent=e.target.value+'%';});
 document.addEventListener('change',e=>{const f=e.target.form;if(f?.id==='moments-form'&&e.target.name==='profile'){f.elements.active.value=e.target.value;f.elements.prompt.value=momentsState.profiles[e.target.value]||'';}});
@@ -1038,9 +1164,59 @@ document.addEventListener('click',async e=>{
     $('#moments-mentions-label',f).textContent=mentionLabel(ids,momentFriendNames);
   }catch(err){toast(err.message,true);}finally{button.disabled=false;}
 });
-document.addEventListener('submit',async e=>{if(e.target.id!=='moments-form')return;e.preventDefault();const f=e.target;const body=Object.fromEntries(new FormData(f));body.friends=body.mentionIds.split(',').filter(Boolean);delete body.mentionIds;body.enabled=f.elements.enabled.checked;body.repliesEnabled=f.elements.repliesEnabled.checked;body.web=f.elements.web.checked;try{momentsState=await request('/api/moments',{method:'PUT',body});if(S.page==='moments')renderPage();toast('动态设置已保存');}catch(err){toast(err.message,true);}});
+document.addEventListener('change',event=>{
+  const input=event.target;
+  if(input.form?.id!=='moments-form'||input.name!=='web')return;
+  const previous=momentsState.web===true;
+  input.disabled=true;
+  momentWebJob=(async()=>{
+    try{
+      const saved=await request('/api/moments/web',{method:'PUT',body:{web:input.checked}});
+      momentsState={...momentsState,...saved};
+      if(input.isConnected)$('#moment-web-status').textContent=(saved.web?'已启用，新动态可搜索话题。':'已关闭，新动态按当前话题生成。')+' 此开关即时保存。';
+      toast(saved.web?'已开启动态联网':'已关闭动态联网');
+    }catch(error){
+      input.checked=previous;
+      toast(error.message,true);
+    }finally{input.disabled=false;momentWebJob=null;}
+  })();
+});
 
-document.addEventListener('click',async e=>{if(e.target.id!=='moment-now')return;const b=e.target;b.disabled=true;try{await request('/api/moments/publish',{method:'POST',body:{}});toast('动态已发布');}catch(err){toast(err.message,true);}finally{b.disabled=false;momentsState=await request('/api/moments');if(S.page==='moments')renderPage();}});
+async function saveMomentForm(form,publish=false){
+  if(savingMomentForm||!form.reportValidity())return;
+  savingMomentForm=true;
+  form.inert=true;
+  let saved=false;
+  try{
+    if(momentWebJob)await momentWebJob;
+    const body=Object.fromEntries(new FormData(form));
+    body.friends=body.mentionIds.split(',').filter(Boolean);
+    delete body.mentionIds;
+    for(const key of ['enabled','repliesEnabled','web'])body[key]=form.elements[key].checked;
+    momentsState={...momentsState,...await request('/api/moments',{method:'PUT',body})};
+    saved=true;
+    if(publish){
+      try{await request('/api/moments/publish',{method:'POST',body:{}});}
+      finally{momentsState=await request('/api/moments');}
+      toast('动态已发布');
+    }else toast('动态设置已保存');
+  }catch(error){toast(error.message,true);}
+  finally{
+    form.inert=false;
+    savingMomentForm=false;
+    if(saved&&form.isConnected&&S.page==='moments')renderPage();
+  }
+}
+
+document.addEventListener('submit',event=>{
+  if(event.target.id!=='moments-form')return;
+  event.preventDefault();
+  void saveMomentForm(event.target);
+});
+document.addEventListener('click',event=>{
+  const button=event.target.closest('#moment-now');
+  if(button)void saveMomentForm(button.form,true);
+});
 
 document.addEventListener('input',e=>{if(e.target.form?.id==='moments-form'&&e.target.name==='replyChance')document.querySelector('#reply-chance').textContent=e.target.value+'%';});
 

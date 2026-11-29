@@ -46,3 +46,61 @@ test('legacy dynamic friend migrates and all selected friends are included once'
   await assert.rejects(f.moments.tick(true),/找不到指定好友/);
   assert.equal(f.calls.length,1);
 });
+
+test('web off preserves the saved persona and topic and excludes old news and stock endings',async()=>{
+ const f=fixture();
+ f.store.config.search={enabled:true};
+ f.moments.save({...f.moments.state(),active:'小日常',prompt:'用我的口吻，简短分享生活',topic:'具体的小发现',web:true,chance:0});
+ f.store.setMeta('',{...f.moments.state(),history:[
+  {at:100,status:'已发布',text:'旧科技头条，知道以后再看那些广告都有点不一样了。',sources:[{title:'旧科技头条',url:'https://example.org/old'}]},
+ ]});
+ const prior=f.moments.state();
+ assert.equal(f.moments.save({...prior,prompt:prior.profiles[prior.active]}).revision,prior.revision);
+ const changed=f.moments.setWeb(false);
+ assert.equal(changed.web,false);
+ assert.equal(changed.revision,prior.revision+1);
+ assert.equal(changed.topic,prior.topic);
+ assert.deepEqual(changed.profiles,prior.profiles);
+ assert.equal(changed.next,prior.next);
+ assert.throws(()=>f.moments.setWeb('false'),/布尔值/);
+ f.api.momentSources=async()=>assert.fail('local topic must not search');
+ f.api.generate=async(_,args)=>{
+  assert.match(args.system,/用我的口吻，简短分享生活/);
+  assert.match(args.system,/联网找话题已关闭/);
+  assert.match(args.messages[0].content,/具体的小发现/);
+  assert.doesNotMatch(args.messages[0].content,/旧科技头条|那些广告/);
+  return {text:'我发现橘子皮晒干以后闻起来像糖，知道以后再看那袋干果都有点不一样了。'};
+ };
+ const posted=await f.moments.tick(true);
+ assert.equal(posted.text,'我发现橘子皮晒干以后闻起来像糖。');
+ assert.equal(f.moments.state().history[0].sourceMode,'topic');
+ assert.equal(f.moments.state().history[0].profile,'小日常');
+ assert.deepEqual(posted.sources,[]);
+});
+test('a web source collected before disabling the switch never reaches the model',async()=>{
+ const f=fixture();
+ f.moments.save({...f.moments.state(),active:'测试',prompt:'日常',topic:'今天的话题',web:true,chance:0});
+ let finish;
+ let started;
+ const began=new Promise(resolve=>{started=resolve;});
+ f.api.momentSources=()=>new Promise(resolve=>{finish=resolve;started();});
+ f.api.generate=async()=>assert.fail('old search must not reach the model');
+ const running=f.moments.tick(true);
+ await began;
+ f.moments.setWeb(false);
+ finish([{title:'测试旧新闻',url:'https://example.org/old',content:'旧新闻内容'}]);
+ await assert.rejects(running,/配置或连接已变化/);
+ assert.deepEqual(f.calls,[]);
+});
+test('duplicate entire posts are skipped, user-requested endings remain available',async()=>{
+ const f=fixture(),closing='知道以后再看纸飞机都有点不一样了';
+ f.moments.save({...f.moments.state(),active:'测试',prompt:'用这个指定结尾：'+closing,topic:'日常',chance:0});
+ const old='我今天的纸飞机歪打正着飞过沙发，'+closing+'。';
+ f.store.setMeta('',{...f.moments.state(),history:[{at:100,status:'已发布',text:old}]});
+ f.api.generate=async()=>({text:old});
+ await assert.rejects(f.moments.tick(true),/重复/);
+ assert.equal(f.calls.length,0);
+ f.api.generate=async()=>({text:'我在抽屉里发现了小时候折的纸飞机，'+closing+'。'});
+ const result=await f.moments.tick(true);
+ assert.ok(result.text.endsWith(closing+'。'));
+});

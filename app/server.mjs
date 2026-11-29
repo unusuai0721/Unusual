@@ -160,8 +160,8 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if(route==='/api/activity'&&method==='GET')return respond(res,200,activityReport(store,url.searchParams.get('days')||7));
       if (route === '/api/config' && method === 'GET') return respond(res, 200, store.config);
       if (route === '/api/config' && method === 'PUT') {
-        const oldConfig=store.config; const previous = oldConfig.onebot;
         const next=jsonBody(await body(req,2000000));
+        const oldConfig=store.config,previous=oldConfig.onebot;
         if(napcat.activeUin&&Array.isArray(next.groups))for(const group of next.groups){
           if(group.channel!=='official'){
             const old=oldConfig.groups.find(item=>item.id===group.id);
@@ -170,7 +170,11 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
         }
         const c=store.saveConfig(next);
         if (previous.baseUrl !== c.onebot.baseUrl || previous.accessToken !== c.onebot.accessToken) bridge = { connected: false, lastCheckedAt: null, error: '' };
-        for(const group of c.groups){const old=oldConfig.groups.find(g=>g.id===group.id);if(old&&old.personaId!==group.personaId)engine.resetContext(group.id);}
+        for(const group of c.groups){
+          const old=oldConfig.groups.find(g=>g.id===group.id);
+          if(old&&(old.personaId||oldConfig.defaultPersonaId)!==(group.personaId||c.defaultPersonaId))engine.resetContext(group.id);
+        }
+        engine.syncReplySettings(oldConfig);
         if(JSON.stringify(oldConfig.official)!==JSON.stringify(c.official)){official.stop();await official.drain();official.start();}
         return respond(res, 200, c);
       }
@@ -185,6 +189,7 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if(route==='/api/persona-learning'&&method==='PUT'){const d=jsonBody(await body(req,20000));return respond(res,200,engine.learning.edit(d.id,d));}
       if(route==='/api/moments/publish' && method==='POST'){await checkBridge();if(momentsJob)throw error(409,'动态正在处理');momentsJob=moments.tick(true);try{return respond(res,200,await momentsJob);}finally{momentsJob=null;}}
       if(route==='/api/moments' && method==='GET')return respond(res,200,{...moments.state(),replyStatus:store.getMeta('moments:replyStatus',null),pollStatus:store.getMeta('moments:pollStatus',null)});
+      if(route==='/api/moments/web' && method==='PUT')return respond(res,200,moments.setWeb(jsonBody(await body(req,4096)).web));
       if(route==='/api/moments' && method==='PUT')return respond(res,200,moments.save(jsonBody(await body(req,48000))));
       if(route==='/api/qq/group-members'&&method==='GET'){
         const members=await engine.groupMentionMembers(url.searchParams.get('groupId')||'');

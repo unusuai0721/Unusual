@@ -1,3 +1,4 @@
+import { DEFAULT_QUOTE_PROBABILITY } from './config.mjs';
 import { replyBatchPrompt, replyParts } from './reply-batch.mjs';
 import {groupTurnTarget, GROUP_REPLY_PROMPT, CONTEXTUAL_TURN_PROMPT, OBSERVER_PROMPT, parseContextualTurn, isReactionOnly, KAOMOJI, usesLightReactions} from './group-turn.mjs';
 import {mentionIds, mentionRoster} from './mention-targets.mjs';
@@ -292,10 +293,11 @@ export class Engine {
     });
   }
 
-  async proactive(groupId) {
+  async proactive(groupId, {scheduled=false}={}) {
     groupId = String(groupId || '');
     return this._withLock(`qq:${groupId}`, async () => {
       const group = this._assertSendAllowed(groupId);
+      if(scheduled&&!group.proactive?.enabled)return;
       const guard = this._guard(groupId);
       let prompt = String(group.proactive?.prompt || '自然地发起一个轻松话题，不要重复近期的话题。');
       const memeChoice=group.proactive?.randomMeme?this.memeWiki?.randomFor(groupId):null;
@@ -381,6 +383,23 @@ export class Engine {
     }
   }
 
+  syncReplySettings(previous){
+    const triggerKeys=['replyMode','replyProbability','mentionReply','turnCheckEnabled','turnCheckPercent','ignoreUserIds','keywords'];
+    const timingKeys=['cooldownSec','debounceSec','maxRepliesPerHour','quietStart','quietEnd'];
+    const differs=(keys,a,b)=>keys.some(key=>JSON.stringify(a[key])!==JSON.stringify(b[key]));
+    for(const [groupId,item] of this.pending){
+      const group=this._group(groupId);
+      const old=previous.groups.find(row=>row.id===groupId);
+      const blocked=this._ineligible(group);
+      if(!group||!old||differs(triggerKeys,old,group)||['paused','group_disabled','quiet_hours','qq_offline'].includes(blocked)){
+        clearTimeout(item.timer);
+        this.pending.delete(groupId);
+        for(const job of [item,...item.remaining])this._trace(groupId,'cancelled','settings_changed',job.focus?.messageId);
+        this._decision(groupId,'settings_changed');
+      }else if(differs(timingKeys,old,group))this._schedule(group,item.message,item);
+    }
+  }
+
   resetContext(groupId) {
     if(!this._group(groupId)) throw fail('找不到该群');
     const pending=this.pending.get(groupId);if(pending){this._trace(groupId,'cancelled','context_reset',pending.focus?.messageId);clearTimeout(pending.timer);}this.pending.delete(groupId);
@@ -401,9 +420,9 @@ export class Engine {
     const mentioned = parsed.mentioned && group.mentionReply !== false;
     const mode = group.replyMode || 'smart';
     if (mentioned) return true;
-    if(usesLightReactions(group)&&mode==='smart'&&focus?.directAddress&&!parsed.mentioned)return true;
-    if(usesLightReactions(group)&&mode==='smart'&&Number(group.replyProbability)>=1)return !!String(parsed.content||'').trim();
-    if((parsed.segments||[]).some(s=>s.type==='at'&&s.data.qq!=='all'&&String(s.data.qq)!==String(parsed.selfId)))return false;
+    const turnTaking=usesLightReactions(group);
+    if(turnTaking&&mode==='smart'&&focus?.directAddress&&!parsed.mentioned)return true;
+    if(!turnTaking&&(parsed.segments||[]).some(s=>s.type==='at'&&s.data.qq!=='all'&&String(s.data.qq)!==String(parsed.selfId)))return false;
     if (!String(parsed.content || '').trim()) return false;
     if (mode === 'mention') return false;
     if (mode === 'all') return true;
@@ -535,7 +554,7 @@ export class Engine {
       const direct=focus?.voice?.requested&&focus.voice.text&&this.config.voice?.enabled&&(group.voiceMode||'auto')!=='text';
       if(direct&&focus.voice.text.length>1000)throw fail('指定朗读文字超过 1000 字，请分段发送','voice_text_too_long');
       const local=turnTaking&&focus?.otherTarget?null:asksVision?{text:group.visionEnabled!==false?'识图已开启，可以发张图给我；过期的旧图需要重发。':'本群还没开启识图，需要先打开群设置里的识图开关。'}
-        :direct?{text:focus.voice.text,voiceIntent:true,explicitVoice:true,voiceInstructions:focus.voice.tone}:null;
+        :direct?{text:focus.voice.text,voiceIntent:true,explicitVoice:true,voiceInstructions:focus.voice.tone,voiceToneSource:focus.voice.tone?'用户明确指定':''}:null;
       let result=local&&!contextual?{...local,usage:{inputTokens:0,outputTokens:0,totalTokens:0},sources:[]}
         :await this._generate({groupId,personaId:group.personaId,providerId:group.providerId,
           message,appendMessage:false,allowEmoji:!!group.autoEmoji,kind:'reply',guard,image,focus});
@@ -586,7 +605,7 @@ export class Engine {
       state.nextProactiveAt = now + interval;
       this._saveState(group.id);
       if (this._ineligible(group) || this.pending.has(String(group.id)) || this.locks.has(`qq:${group.id}`)) continue;
-      this.proactive(String(group.id)).catch(error => this._error('proactive_failed', error));
+      this.proactive(String(group.id),{scheduled:true}).catch(error => this._error('proactive_failed', error));
     }
   }
 
@@ -707,10 +726,11 @@ export class Engine {
     if (this.store.todayUsage().totalTokens + this.reservedTokens >= dailyLimit) {
       throw fail('今日 token 预算已用完，请调整预算或明天再试。', 'daily_budget', 429);
     }
-    const memeSettings=this.memeWiki?.config();
+    const useMemeWiki=kind!=='proactive'||!!memeChoice;
+    const memeSettings=useMemeWiki?this.memeWiki?.config():null;
     const memeRevision=this.memeWiki?.revision();
     let memeText=String(focus?.content||message);for(const name of [config.bot?.name,persona.name].filter(Boolean)){if(memeText.startsWith(name)){memeText=memeText.slice(name.length).replace(/^[，,：:\s]+/,'');break;}}
-    const memeHit=memeChoice?{query:memeChoice.title,row:memeChoice}:memeFollowUp?{query:memeFollowUp.query,row:memeFollowUp.row}:this.memeWiki?.prefetch(memeText);
+    const memeHit=memeChoice?{query:memeChoice.title,row:memeChoice}:memeFollowUp?{query:memeFollowUp.query,row:memeFollowUp.row}:useMemeWiki?this.memeWiki?.prefetch(memeText):null;
     const activeGroup=['reply','proactive'].includes(kind)?this._group(groupId):null;
     const turnTaking=kind==='reply'&&usesLightReactions(activeGroup)&&!!focus?.turnTarget;
     const contextual=turnTaking&&focus.checkContext;
@@ -723,6 +743,7 @@ export class Engine {
     if(contextual)system+=CONTEXTUAL_TURN_PROMPT+'\n你的群内称呼：'+JSON.stringify(focus.turnAliases||[]);
     else if(turnTaking)system+=focus.otherTarget?OBSERVER_PROMPT:GROUP_REPLY_PROMPT;
     if(activeGroup)system+=replyBatchPrompt(activeGroup);
+    if(kind==='proactive'&&!memeChoice)system+='\n本轮是主动开场。以最后的主动聊天引导为准，旧消息只作背景，不沿用之前的开场模式或选题。';
     if(!image&&!turnTaking)system+='\n先判断发言对象：@或引用第三方表示在和第三方说话；未点名时结合上下文判断，不把每个“你”当成自己。旁观接话必须用第三者视角，不替别人承认、辩解或承接关系。';
     if(focus?.textRepair)system+='\n上一轮只给了表情或没有正文。这次请用一句具体的话回答当前消息。';
     const groupReply=kind==='reply'&&activeGroup&&!isPrivate(groupId);
@@ -750,9 +771,13 @@ export class Engine {
     const voiceGroup=['reply','proactive'].includes(kind)?this._group(groupId):null;
     const voiceMode=voiceGroup?.voiceMode||(voiceGroup?.autoVoice?'always':'text');
     const voiceEnabled=!!voiceGroup&&config.voice?.enabled&&voiceMode!=='text';
-    if(voiceEnabled&&!image)system+='\n语音可用，可自主发，不必等待要求；明确要求时配合。发送语音时必须结合本轮聊天情绪生成具体语气，格式[语音:具体语气]朗读正文；不要省略语气或总写默认；不否认能力，不假装唱歌。'+(voiceGroup.voiceInstructions?'语气偏好：'+voiceGroup.voiceInstructions:'');
-    else if(!image)system+='\n本次未开启语音。';
-    if(voiceEnabled&&!image&&(voiceMode==='always'||(focus?.senderId&&this.store.getMeta('voice:preference:'+groupId+':'+focus.senderId,false))))system+='\n本轮已确定使用语音，请根据本次聊天情绪在正文前给出[语音:具体语气]，不要省略语气指令。';
+    if(voiceEnabled&&!image){
+      const tag=voiceGroup.dynamicVoiceTone===false?'[语音:默认]':'[语音:具体语气]';
+      system+='\n语音可用，可自主发，不必等待要求；明确要求时配合，不否认能力，不假装唱歌。要用语音就在朗读正文前加 '+tag+'。';
+      if(voiceGroup.dynamicVoiceTone!==false&&voiceGroup.voiceInstructions)system+='语气偏好：'+voiceGroup.voiceInstructions+'。';
+      if(voiceMode==='always'||(focus?.senderId&&this.store.getMeta('voice:preference:'+groupId+':'+focus.senderId,false)))
+        system+='本轮已确定使用语音，请在正文前加 '+tag+'。';
+    }else if(!image)system+='\n本次未开启语音。';
     if(!image)system+='不要用（语音）冒充音频。';
     if(memeHit&&memeSettings?.enabled){
       const room=Math.min(memeSettings.maxBytes,Math.max(0,maxInputTokens-estimateInput(system,[])-Math.max(300,Math.min(800,bytes(message)+80))));
@@ -959,7 +984,9 @@ export class Engine {
     const mode=group.voiceMode||(group.autoVoice?'always':'text');
     const state=this._state(group.id),last=Date.parse(state.lastVoiceAt||'')||0;
     const allowed=mode==='always'||(mode==='auto'&&result.voiceIntent&&(!result.emoji||result.explicitVoice)&&result.text.length<=(result.explicitVoice?1000:(group.voiceMaxChars??200))&&(result.explicitVoice||!last||this.now()-last>=(group.voiceIntervalSec??120)*1000));
-    return {voice:!!this.config.voice?.enabled&&!!result.text?.trim()&&allowed,voiceInstructions:group.dynamicVoiceTone!==false?result.voiceInstructions:'',voiceToneSource:result.voiceToneSource||(result.voiceInstructions?'用户明确指定':'')};
+    const useTone=group.dynamicVoiceTone!==false||result.voiceToneSource==='用户明确指定';
+    return {voice:!!this.config.voice?.enabled&&!!result.text?.trim()&&allowed,
+      voiceInstructions:useTone?result.voiceInstructions:'',voiceToneSource:useTone?result.voiceToneSource:''};
   }
 
   async _sendGenerated(group,result,guard,recipient) {
@@ -967,11 +994,13 @@ export class Engine {
     const remaining=(group.maxRepliesPerHour??20)-this._state(group.id).sentAt.filter(at=>at>this.now()-HOUR).length;
     const messages=(parts.length?parts:['']).slice(0,Math.max(1,remaining));
     const deliveryGuard=messages.length>1?{...guard,commandBatch:true}:guard;
+    const probability=group.quoteProbability??DEFAULT_QUOTE_PROBABILITY;
+    const quote=result.replyTo&&group.quoteReply!==false&&(probability===100||this.random()*100<probability);
     let sent;
     for(const [index,text] of messages.entries()){
       if(index)await new Promise(resolve=>setTimeout(resolve,300));
       const first=index===0;
-      sent=await this._send(group,{text,emoji:first?result.emoji:undefined,replyTo:first?result.replyTo:undefined,
+      sent=await this._send(group,{text,emoji:first?result.emoji:undefined,replyTo:first&&quote?result.replyTo:undefined,
         mention:first?result.mention:undefined,poke:first?result.poke:undefined,recipient,source:'qq',guard:deliveryGuard,
         ...this._voicePlan(group,{...result,text})});
     }

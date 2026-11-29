@@ -579,8 +579,8 @@ test('hourly stop exposes the counter and earliest actual resume time',async t=>
  const f=fixture(t,c=>{c.groups[0].maxRepliesPerHour=1;});await f.engine.receive(event());await settle(f.engine);const status=f.engine.status().groups[0];assert.equal(status.blockedReason,'hourly_limit');assert.equal(status.repliesThisHour,1);assert.equal(Date.parse(status.limitResumesAt),f.now()+3600000);
 });
 
-test('explicit quoted speech survives unrelated burst and bypasses model rewriting',async t=>{
- const f=fixture(t,c=>{c.voice.enabled=true;c.groups[0].voiceMode='auto';c.groups[0].replyProbability=1;});
+test('explicit quoted speech bypasses rewriting and retains explicit tone when automatic tone is disabled',async t=>{
+ const f=fixture(t,c=>{c.voice.enabled=true;c.voice.instructions='固定语气';c.groups[0].voiceMode='auto';c.groups[0].dynamicVoiceTone=false;c.groups[0].replyProbability=1;});
  await f.engine.receive(event('用温柔的语气发语音：“晚安，明天见。”','speech-first',{message:[{type:'at',data:{qq:'900'}},{type:'text',data:{text:'用温柔的语气发语音：“晚安，明天见。”'}}]}));
  await f.engine.receive(event('我叫小鲸鱼，别乱叫','other-last',{user_id:'888'}));await settle(f.engine);
  assert.equal(f.calls.generate.length,0);assert.equal(f.calls.synthesize.length,1);assert.equal(f.calls.synthesize[0].text,'晚安，明天见。');assert.equal(f.calls.synthesize[0].config.instructions,'温柔');assert.equal(f.calls.send[0].params.message[0].type,'record');
@@ -600,7 +600,7 @@ test('emoji probability zero and full are enforced; explicit request overrides z
 });
 
 test('reply and mention become real structured segments and poke is a separate scoped action',async t=>{
- const f=fixture(t,c=>{c.groups[0].allowPoke=true;c.groups[0].emojiProbability=0;});
+ const f=fixture(t,c=>{c.groups[0].allowPoke=true;c.groups[0].emojiProbability=0;c.groups[0].quoteProbability=100;});
  f.adapters.generate=async()=>({text:'[引用:55][艾特:777][戳:777]你好',inputTokens:10,outputTokens:3});
  await f.engine.receive(event('小星你好','55'));await settle(f.engine);
  assert.equal(f.calls.send[0].params.message[0].type,'reply');assert.equal(f.calls.send[0].params.message[0].data.id,'55');assert.equal(f.calls.send[0].params.message[1].type,'at');assert.equal(f.calls.send[1].action,'group_poke');assert.equal(f.calls.send[1].params.user_id,'777');
@@ -723,7 +723,7 @@ test('private images are model input and do not leak into group image state',asy
  await f.engine.receive(event());await settle(f.engine);assert.equal(f.calls.generate[1].images.length,0);
 });
 test('private quote emoji and poke use real segments and friend action',async t=>{
- const f=privateFixture(t);f.store.change(c=>{c.groups[1].allowPoke=true;c.groups[1].emojiProbability=100;});
+ const f=privateFixture(t);f.store.change(c=>{c.groups[1].allowPoke=true;c.groups[1].emojiProbability=100;c.groups[1].quoteProbability=100;});
  f.adapters.generate=async()=>({text:'[引用:55][戳:777]你好[表情:happy.png]',inputTokens:10,outputTokens:3});
  await f.engine.receive(friendEvent('你好','55'));await settle(f.engine);
  assert.equal(f.calls.send[0].action,'send_private_msg');assert.ok(f.calls.send[0].params.message.some(m=>m.type==='reply'));
@@ -744,7 +744,7 @@ test('stable sender IDs distinguish same nicknames and track nickname changes',a
  assert.ok(!f.calls.send[0].params.message.some(m=>m.type==='reply')); // No unsolicited automatic quote just because several people spoke.
 });
 test('mention replies automatically quote real focus even when model emits plain text',async t=>{
- const f=fixture(t);await f.engine.receive(event('','91',{message:[{type:'at',data:{qq:'900'}},{type:'text',data:{text:'你好'}}]}));await settle(f.engine);
+ const f=fixture(t,c=>{c.groups[0].quoteProbability=100;});await f.engine.receive(event('','91',{message:[{type:'at',data:{qq:'900'}},{type:'text',data:{text:'你好'}}]}));await settle(f.engine);
  assert.equal(f.calls.send[0].params.message[0].type,'reply');assert.equal(f.calls.send[0].params.message[0].data.id,'91');
 });
 test('learned expression is shared by persona across groups and preview but not other personas',async t=>{
@@ -932,4 +932,74 @@ test('new messages wait behind the entire sentence batch and keep arrival order'
   const deadline=setTimeout(()=>complete(),3000);
   await done;clearTimeout(deadline);
   assert.deepEqual(texts,['第一句。','第二句！','第三句？','排队甲','排队乙']);
+});
+
+
+test('quote probability controls only the first eligible segment and does not suppress reply text', async t => {
+  const f = fixture(t, c => Object.assign(c.groups[0], {
+    autoEmoji: false, multiReply: true, maxReplyMessages: 2, sentenceSplit: true,
+  }));
+  f.adapters.generate = async () => ({ text: '第一句。第二句。', inputTokens: 10, outputTokens: 5 });
+  for (const [probability, enabled, random, expected] of [
+    [undefined, true, 0.19, true],
+    [1, true, 0.01, false],
+    [1, true, 0.009, true],
+    [100, true, 0.999, true],
+    [100, false, 0, false],
+  ]) {
+    f.store.change(c => Object.assign(c.groups[0], { quoteProbability: probability, quoteReply: enabled }));
+    f.engine.random = () => random;
+    const id = String(100 + f.calls.send.length);
+    await f.engine.receive(event('', id, { message: [
+      { type: 'at', data: { qq: '900' } }, { type: 'text', data: { text: '你好' } },
+    ] }));
+    await settle(f.engine);
+    const messages = f.calls.send.slice(-2).map(call => call.params.message);
+    assert.deepEqual(messages.map(parts => parts.at(-1).data.text), ['第一句。', '第二句。']);
+    assert.equal(messages[0].some(part => part.type === 'reply'), expected);
+    assert.equal(messages[1].some(part => part.type === 'reply'), false);
+  }
+});
+
+test('changes to reply timing and trigger rules take effect on queued messages', async t => {
+  const f = fixture(t, c => { c.groups[0].debounceSec = 30; });
+  await f.engine.receive(event('小星你好', 'faster'));
+  let previous = f.store.config;
+  f.store.change(c => { c.groups[0].debounceSec = 0; });
+  f.engine.syncReplySettings(previous);
+  await settle(f.engine);
+  assert.equal(f.calls.send.length, 1);
+
+  f.store.change(c => { c.groups[0].debounceSec = 30; });
+  await f.engine.receive(event('小星，在吗', 'cancelled'));
+  previous = f.store.config;
+  f.store.change(c => { c.groups[0].replyMode = 'mention'; });
+  f.engine.syncReplySettings(previous);
+  assert.equal(f.engine.pending.size, 0);
+  assert.ok(f.store.traces.some(trace => trace.messageId === 'cancelled' && trace.detail === 'settings_changed'));
+});
+
+test('scheduled proactive generation rechecks the setting without blocking manual generation', async t => {
+  const f = fixture(t);
+  await f.engine.proactive('123', { scheduled: true });
+  assert.equal(f.calls.generate.length, 0);
+  await f.engine.proactive('123');
+  assert.equal(f.calls.generate.length, 1);
+});
+
+test('third-party mentions can be considered at intermediate participation odds', async t => {
+  const f = fixture(t, c => Object.assign(c.groups[0], {
+    turnCheckEnabled: true, replyProbability: 0.35, autoEmoji: false,
+  }));
+  const message = [
+    { type: 'at', data: { qq: '888' } }, { type: 'text', data: { text: '吃午饭了吗' } },
+  ];
+  await f.engine.receive(event('', 'other-rejected', { message }));
+  await settle(f.engine);
+  assert.equal(f.calls.generate.length, 0);
+  f.engine.random = () => 0.25;
+  await f.engine.receive(event('', 'other-accepted', { message }));
+  await settle(f.engine);
+  assert.equal(f.calls.generate.length, 1);
+  assert.match(f.calls.generate[0].system, /第三者身份/);
 });

@@ -72,6 +72,32 @@ test('admin sessions, API token isolation and origin checks protect configuratio
   assert.equal((await call('/v1/chat', { method: 'POST', auth: false, headers: { authorization: `Bearer ${config.data.api.token}` }, body: { message: 'hello' } })).status, 401);
 });
 
+test('changing the default persona starts a fresh context only for conversations using it', async t => {
+  const { app, call } = await fixture(t);
+  const config = app.store.config;
+  config.personas = [
+    { id: 'old', name: '旧默认人设', prompt: '以前的设定。' },
+    { id: 'new', name: '新默认人设', prompt: '现在的设定。' },
+  ];
+  config.defaultPersonaId = 'old';
+  config.groups = [
+    { id: '123', name: '跟随默认', providerId: 'deepseek' },
+    { id: '456', name: '独立人设', providerId: 'deepseek', personaId: 'old' },
+  ];
+  const initial = await call('/api/config', { method: 'PUT', body: config });
+  assert.equal(initial.status, 200);
+  assert.equal(initial.data.groups[0].quoteProbability, 20);
+  for (const { id } of config.groups) {
+    app.store.addMessage({ groupId: id, role: 'user', content: '之前聊过' });
+  }
+
+  config.defaultPersonaId = 'new';
+  assert.equal((await call('/api/config', { method: 'PUT', body: config })).status, 200);
+  assert.equal(app.store.context('123', 10).length, 0);
+  assert.equal(app.store.context('456', 10).length, 1);
+  assert.equal(app.store.messages({ groupId: '123' }).total, 1);
+});
+
 test('real HTTP end-to-end: non-mention QQ reply, image, search, API, history export and voice', async t => {
   const sent = [], modelRequests = [], searches = [];
   const remote = http.createServer(async (req, res) => {
