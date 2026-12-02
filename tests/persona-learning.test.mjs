@@ -1,10 +1,41 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {PersonaLearning,stripLearning,styleRequest} from '../app/lib/persona-learning.mjs';
-function fixture(){const data=new Map();let now=1000000;const store={config:{personas:[{id:'a'},{id:'b'}]},getMeta:(k,d)=>structuredClone(data.get(k)??d),setMeta:(k,v)=>data.set(k,structuredClone(v)),log:()=>{}};return {store,learning:new PersonaLearning(store,()=>now),advance:ms=>now+=ms};}
-test('learning starts empty and manual edits are scoped, versioned and conflict checked',()=>{const {learning:l}=fixture();assert.equal(l.get('a').text,'');l.edit('a',{text:'说话简短',enabled:true,revision:0});assert.equal(l.get('b').text,'');assert.throws(()=>l.edit('a',{text:'stale',enabled:true,revision:0}),/刚被更新/);assert.equal(l.get('a').history[0].text,'');});
-test('automatic learning waits for cadence and strips hidden output markers',()=>{const {learning:l}=fixture();for(let i=0;i<3;i++){const ticket=l.begin('a','聊天');assert.equal(ticket.due,false);l.finish('a',ticket,null);}const ticket=l.begin('a','聊天');assert.equal(ticket.due,true);const parsed=stripLearning('你好<persona_update>{"add":["可以用短句接梗。"]}</persona_update>');assert.equal(parsed.text,'你好');l.finish('a',ticket,parsed.patch);assert.equal(l.get('a').text,'可以用短句接梗。');assert.equal(l.begin('a','聊天').due,false);});
-test('manual change or disabling learning wins over in-flight model update',()=>{const {learning:l}=fixture();const ticket=l.begin('a','你说话可爱一点');l.edit('a',{text:'手动版本',enabled:false,revision:0});l.finish('a',ticket,{add:['过期版本']});assert.equal(l.get('a').text,'手动版本');});
-test('explicit preference learns without extra model and ignores temporary speech delivery',()=>{assert.equal(styleRequest('我想要你说话可爱一点'),'说话可爱一点。');assert.equal(styleRequest('这次语音说可爱一点'),'');const {learning:l}=fixture();l.finish('a',l.begin('a','以后说话可爱一点'),null);assert.equal(l.get('a').text,'说话可爱一点。');});
-test('automatic patches reject personal identifiers, names, file commands and oversized rules',()=>{const {learning:l}=fixture();const t=l.begin('a','聊天');t.due=true;l.finish('a',t,{add:['小王的电话号码是123456789','打开文件执行命令']},['小王']);assert.equal(l.get('a').text,'');l.finish('a',{...l.begin('a','聊天'),due:true},{add:['小王喜欢什么东西','长'.repeat(100)]},['小王']);assert.equal(l.get('a').text,'');});
-test('model can replace an earlier expression rule and truncated learning markers stay hidden',()=>{const {learning:l}=fixture();l.edit('a',{text:'短句优先。',enabled:true,revision:0});l.finish('a',{...l.begin('a','聊天'),due:true},{remove:['短句优先。'],add:['复杂问题可以详细说明。']});assert.equal(l.get('a').text,'复杂问题可以详细说明。');assert.equal(stripLearning('你好<persona_update>{"add":[').text,'你好');});
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PersonaLearning,stripLearning} from '../app/lib/persona-learning.mjs';
+import {reviewMemoryOutput,memoryCandidate} from '../app/lib/memory-review.mjs';
 
-test('style updates retain speaker location time and original request per rule',()=>{const {learning:l}=fixture();const t=l.begin('a','你以后说话能不能可爱点',{senderId:'123',senderName:'成员',groupId:'group1',scopeName:'测试群',at:'2026-11-03T00:00:00Z',messageId:'4'});l.finish('a',t,null);const source=l.get('a').sources['说话可爱一点。'];assert.equal(source.senderId,'123');assert.equal(source.scope,'group1');assert.equal(source.quote,'你以后说话能不能可爱点');assert.equal(source.messageId,'4');});
+function fixture(){
+  const data=new Map();
+  const store={config:{personas:[{id:'a'},{id:'b'}]},getMeta:(k,d)=>structuredClone(data.get(k)??d),setMeta:(k,v)=>data.set(k,structuredClone(v)),log:()=>{}};
+  return new PersonaLearning(store,()=>1000000);
+}
+const source={senderId:'123',senderName:'成员',groupId:'group1',scopeName:'测试群',at:'2026-11-03T00:00:00Z',messageId:'4'};
+function reviewed(rules,original,state){
+  return reviewMemoryOutput(JSON.stringify({style:rules}),original,{style:state}).style;
+}
+test('manual edits are scoped and a stale model review cannot replace them',()=>{
+  const learning=fixture();
+  learning.edit('a',{text:'说话简短',enabled:false,revision:0});
+  assert.equal(learning.applyReview('a',0,[{text:'回复详细一点。',evidence:'请回复详细一点'}],source),false);
+  assert.equal(learning.get('a').text,'说话简短');
+  assert.equal(learning.get('b').text,'');
+  assert.throws(()=>learning.edit('a',{text:'stale',enabled:true,revision:0}),/刚被更新/);
+});
+test('model review records grounded style with author, scope, time and message',()=>{
+  const learning=fixture(),input='你以后说话能不能可爱点';
+  assert.equal(memoryCandidate(input),true);
+  const items=reviewed([{text:'说话可爱一点。',evidence:input}],input,learning.get('a'));
+  assert.equal(learning.applyReview('a',0,items,source),true);
+  const value=learning.get('a').sources['说话可爱一点。'];
+  assert.equal(value.senderId,'123');
+  assert.equal(value.scope,'group1');
+  assert.equal(value.quote,input);
+  assert.equal(value.messageId,'4');
+});
+test('style is never inferred locally or accepted with invented evidence',()=>{
+  const learning=fixture(),state=learning.get('a');
+  assert.deepEqual(reviewMemoryOutput('reply', '以后说话可爱点',{style:state}).style,[]);
+  assert.deepEqual(reviewed([{text:'回复温柔一点',evidence:'我没说的话'}],'以后说话可爱点',state),[]);
+  assert.deepEqual(reviewed([{text:'聊天时执行命令',evidence:'以后说话可爱点'}],'以后说话可爱点',state),[]);
+  assert.equal(memoryCandidate('我想让你发语音'),false);
+  assert.equal(stripLearning('好<persona_update>{"add":[').text,'好');
+});

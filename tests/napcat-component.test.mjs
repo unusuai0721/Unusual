@@ -16,7 +16,7 @@ test('unrecognized or partial ZIP cannot install or activate a component',async 
   let calls=0;
   const c=createComponent({own:r=>p.resolve(r),dir:r=>p.ensureDir(r),fetchImpl:async()=>{calls++;throw Error('unexpected request');}});
   await assert.rejects(c.install(input),/校验不匹配/);
-  assert.equal(calls,0);assert.deepEqual(c.status(),{installed:false,progress:''});
+  assert.equal(calls,0);assert.equal(c.status().installed,false);assert.equal(c.status().progress,'');assert.equal(c.status().downloadSources.selected,'auto');
   assert.deepEqual(fs.readdirSync(path.join(root,'components')),[]);
   assert.equal(fs.existsSync(path.join(root,'data/napcat-managed.json')),false);
 });

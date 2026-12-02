@@ -62,6 +62,8 @@ function setupIPC(){
   });}
   ipcMain.handle('qq:import',(event,file)=>{trusted(event);return importComponent(file);});
   ipcMain.handle('qq:import-bundled',event=>{trusted(event);return importComponent(own('app/resources/nap.zip'));});
+  ipcMain.handle('qq:download-source',(event,source)=>{trusted(event);component.chooseSource(source);return component.status();});
+  ipcMain.handle('update:download-source',(event,source)=>{trusted(event);updater.chooseSource(source);return updater.status();});
   let installing=false;
   async function applyUpdate(){
     if(installing)return;
@@ -90,7 +92,7 @@ async function createWindow(url){win=new BrowserWindow({title:'Unusual',icon:own
 tray=new Tray(nativeImage.createFromPath(own('desktop/icon.ico')));tray.setToolTip('Unusual · 双击打开，右键退出');tray.setContextMenu(Menu.buildFromTemplate([{label:'打开Unusual',click:show},{label:'退出（停止 QQ 和自动聊天）',click:()=>app.quit()}]));tray.on('double-click',show);
 }
 
-async function shutdown(){if(closing)return;closing=true;quitting=true;component.cancel();if(win&&!win.isDestroyed())win.destroy();await qqOperation.catch(()=>{});await stopQQ();if(serverReady){try{await api('/api/shutdown',{});}catch{}}if(backend&&backend.exitCode===null){await Promise.race([new Promise(r=>backend.once('exit',r)),sleep(90000)]);if(backend.exitCode===null)backend.kill();}tray?.destroy();app.exit(0);}
+async function shutdown(){if(closing)return;closing=true;quitting=true;component.cancel();updater.cancel();if(win&&!win.isDestroyed())win.destroy();await qqOperation.catch(()=>{});await stopQQ();if(serverReady){try{await api('/api/shutdown',{});}catch{}}if(backend&&backend.exitCode===null){await Promise.race([new Promise(r=>backend.once('exit',r)),sleep(90000)]);if(backend.exitCode===null)backend.kill();}tray?.destroy();app.exit(0);}
 if(!app.requestSingleInstanceLock())app.quit();else if(process.argv.includes('--quit'))app.quit();else{app.on('second-instance',(_event,args)=>{if(args.includes('--quit'))app.quit();else if(win)show();});app.on('window-all-closed',()=>{});app.on('before-quit',e=>{if(!closing){e.preventDefault();shutdown();}});app.whenReady().then(async()=>{setupIPC();const url=await startBackend();await createWindow(url);
   if(component.installed()&&fs.existsSync(own('data/napcat-managed.json'))&&JSON.parse(fs.readFileSync(own('data/napcat-managed.json'),'utf8')).enabled){
     const config=JSON.parse(fs.readFileSync(own('data/config.json'),'utf8'));

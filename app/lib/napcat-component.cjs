@@ -4,7 +4,8 @@ const path=require('node:path');
 const crypto=require('node:crypto');
 const zlib=require('node:zlib');
 const {pipeline}=require('node:stream/promises');
-const {Readable,Transform}=require('node:stream');
+const {Readable}=require('node:stream');
+const {createDownloadSource}=require('./download-source.cjs');
 const FULL='77397ac38d66f46383e48f08f35d5f9d37ec575c22069f62d6c600e73b4521ed';
 const CORE='6cf1e5a802ae40420a94474766992e153001092a69828ff87d5eca476375e5da';
 const URL='https://github.com/XingYunStar/NapCatQQ/releases/download/v4.18.42/NapCat.Shell.Windows.Node.zip';
@@ -54,7 +55,8 @@ async function extract(file,stage,skip=new Set()){
   }finally{await h.close();}
 }
 function createComponent({own,dir,fetchImpl}){
-  let busy=false,progress='',controller;
+  let busy=false,progress='',transfer=null;
+  const downloads=createDownloadSource(fetchImpl);
   function installed(){return fs.existsSync(own(REL+'/.installed'))&&fs.existsSync(own(REL+'/node.exe'));}
   async function install(selected){
     if(busy)throw Error('组件正在导入');
@@ -74,30 +76,21 @@ function createComponent({own,dir,fetchImpl}){
       if(hash===CORE){
         progress='正在准备 NapCat';await extract(input,stage);
         progress='正在下载 Windows 运行文件';
-        controller=new AbortController();
-        let timer;
-        const touch=()=>{clearTimeout(timer);timer=setTimeout(()=>controller.abort(),45000);};
-        try{
-          touch();
-          const response=await fetchImpl(URL,{credentials:'omit',signal:controller.signal});
-          if(!response.ok||!response.body)throw Error('无法下载 Windows 运行文件（HTTP '+response.status+'）');
-          let n=0;
-          const limit=new Transform({transform(chunk,_enc,done){
-            n+=chunk.length;touch();progress='下载运行文件 · '+Math.round(n/1048576)+' MB';
-            done(n>MAX?Error('文件大小异常'):null,chunk);
-          }});
-          await pipeline(Readable.fromWeb(response.body),limit,fs.createWriteStream(full,{flags:'wx'}));
-        }finally{clearTimeout(timer);controller.abort();controller=null;}
-        if(await digest(full)!==FULL)throw Error('Windows 运行文件校验失败');
+        await downloads.download(URL,full,{limit:MAX,hash:FULL,progress:status=>{
+          transfer=status;
+          const amount=(status.received/1048576).toFixed(1)+' MB';
+          progress='下载运行文件 · '+status.source+' · '+amount+(status.rate?' · '+(status.rate/1048576).toFixed(2)+' MB/s':'');
+        }});
+        transfer=null;
         progress='正在安装运行文件';
         await extract(full,stage,new Set(['napcat/napcat.mjs','napcat/package.json','napcat/config/napcat.json']));
       }else{progress='正在离线导入组件';await extract(input,stage);}
       await fs.promises.writeFile(path.join(stage,'.installed'),FULL,{flag:'wx'});
       await fs.promises.rename(stage,own(REL));
     }finally{
-      try{if(work)await fs.promises.rm(work,{recursive:true,force:true});}finally{progress='';busy=false;}
+      try{if(work)await fs.promises.rm(work,{recursive:true,force:true});}finally{progress='';transfer=null;busy=false;}
     }
   }
-  return {install,installed,status:()=>({installed:installed(),progress}),cancel:()=>controller?.abort()};
+  return {install,installed,chooseSource:downloads.choose,status:()=>({installed:installed(),progress,transfer,downloadSources:downloads.status()}),cancel:downloads.cancel};
 }
 module.exports={createComponent,REL};

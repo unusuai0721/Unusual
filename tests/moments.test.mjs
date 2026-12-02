@@ -104,3 +104,21 @@ test('duplicate entire posts are skipped, user-requested endings remain availabl
  const result=await f.moments.tick(true);
  assert.ok(result.text.endsWith(closing+'。'));
 });
+
+test('deleting an active dynamic profile selects a saved alternative; deleting the last pauses scheduling',()=>{
+  const {moments,store}=fixture();
+  const prior=moments.state();
+  store.setMeta('',{...prior,profiles:{甲:'语气甲',乙:'语气乙'},active:'甲',enabled:true,next:100,history:[{status:'已发布',profile:'甲'}]});
+  const next=moments.removeProfile('甲');
+  assert.deepEqual(next.profiles,{乙:'语气乙'});
+  assert.equal(next.active,'乙');
+  assert.equal(next.enabled,true);
+  assert.equal(next.next,100);
+  const empty=moments.removeProfile('乙');
+  assert.deepEqual(empty.profiles,{});
+  assert.equal(empty.active,'');
+  assert.equal(empty.enabled,false);
+  assert.equal(empty.next,0);
+  assert.deepEqual(empty.history,[{status:'已发布',profile:'甲'}]);
+  assert.throws(()=>moments.removeProfile('__proto__'),/找不到/);
+});

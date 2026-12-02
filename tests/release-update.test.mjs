@@ -45,3 +45,12 @@ test('install requires verified downloaded bytes and refuses subsequent file mod
   assert.equal(await f.client.verifiedInstaller(),result.file);
   fs.writeFileSync(result.file,'changed');await assert.rejects(f.client.verifiedInstaller(),/已改变/);
 });
+
+
+test('official metadata failure has only the digest-pinned public fallback',async()=>{
+  const options={own:()=>{throw Error('unexpected')},dir:()=>{},fetchImpl:async()=>{throw Error('offline');}};
+  const old=update.createUpdater({version:'1.0.9',...options});
+  assert.equal((await old.check()).latest,'1.1.0');
+  const current=update.createUpdater({version:'1.1.0',...options});
+  assert.equal((await current.check()).phase,'error');
+});

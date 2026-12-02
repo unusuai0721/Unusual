@@ -66,6 +66,17 @@ export class Moments {
     }
     return this.state();
   }
+  removeProfile(name){
+    const prior=this.state();
+    if(typeof name!=='string'||!Object.hasOwn(prior.profiles,name))throw Error('找不到这份动态人设');
+    const profiles={...prior.profiles};
+    delete profiles[name];
+    const active=prior.active===name?(Object.keys(profiles)[0]||''):prior.active;
+    const enabled=!!active&&prior.enabled;
+    this.store.setMeta('moments',{...prior,profiles,active,enabled,next:enabled?prior.next:0,revision:(prior.revision||0)+1});
+    return this.state();
+  }
+
   setWeb(enabled){
     if(typeof enabled!=='boolean')throw Error('联网开关必须为布尔值');
     const prior=this.state();

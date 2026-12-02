@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('qiliaoDesktop', Object.freeze({
   checkUpdate: () => ipcRenderer.invoke('update:check'),
+  setUpdateSource: source => ipcRenderer.invoke('update:download-source',source),
+  setQQSource: source => ipcRenderer.invoke('qq:download-source',source),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   updateStatus: () => ipcRenderer.invoke('update:status'),
   applyUpdate: () => ipcRenderer.invoke('update:apply'),

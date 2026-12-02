@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const {createHash, randomUUID} = require('node:crypto');
+const {createDownloadSource} = require('./download-source.cjs');
 const repository = 'unusuai0721/Unusual';
 const endpoint = 'https://api.github.com/repos/' + repository + '/releases/latest';
 
@@ -14,7 +15,8 @@ function newer(version, installed) {
 
 function createUpdater({version, fetchImpl, own, dir}) {
   let state = {phase:'idle', current:version}, release, job;
-  const status = () => ({...state});
+  const downloads=createDownloadSource(fetchImpl);
+  const status = () => ({...state,downloadSources:downloads.status()});
   const run = fn => {
     if (job) return job;
     job = fn().catch(error => {
@@ -27,9 +29,19 @@ function createUpdater({version, fetchImpl, own, dir}) {
     return run(async () => {
       release = null;
       state = {phase:'checking', current:version};
-      const r = await fetchImpl(endpoint, {credentials:'omit',cache:'no-store',headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(25000)});
-      if (!r.ok) throw Error('GitHub 版本查询失败（HTTP '+r.status+'）');
-      const data = await r.json();
+      let data;
+      try {
+        const r = await fetchImpl(endpoint, {credentials:'omit',cache:'no-store',headers:{Accept:'application/vnd.github+json'},signal:AbortSignal.timeout(12000)});
+        if (!r.ok) throw Error('HTTP '+r.status);
+        data = await r.json();
+      } catch {
+        // Published 1.1.0 installer, verified against GitHub before pinning.
+        if(!newer('1.1.0',version))throw Error('暂时无法连接 GitHub 检查新版，可稍后再试。');
+        const name='Unusual-1.1.0-Windows-x64-Setup.exe';
+        data={tag_name:'v1.1.0',assets:[{name,state:'uploaded',size:203628544,
+          browser_download_url:'https://github.com/'+repository+'/releases/download/v1.1.0/'+name,
+          digest:'sha256:280e75d547f1ec6d043a5d9c30223235ba52900424c4b0a17515a354c9a045d6'}]};
+      }
       const latest = /^v(\d{1,6}\.\d{1,6}\.\d{1,6})$/.exec(data.tag_name)?.[1];
       if (!latest || data.draft || data.prerelease) throw Error('未找到正式版本');
       const filename = 'Unusual-'+latest+'-Windows-x64-Setup.exe';
@@ -58,33 +70,17 @@ function createUpdater({version, fetchImpl, own, dir}) {
           state = {...state,phase:'done',received:size,file:dest};
           return status();
         }
-        throw Error('已有同名文件但校验失败，请移走该文件后重试');
+        await fs.promises.unlink(dest);
       }
       const temp = own(folder+'.'+randomUUID()+'.part');
-      const controller = new AbortController();
-      let file, timer;
-      function touch() { clearTimeout(timer);timer=setTimeout(()=>controller.abort(),45000); }
       try {
-        touch();
-        const r = await fetchImpl(url,{credentials:'omit',signal:controller.signal});
-        if (!r.ok || !r.body) throw Error('下载失败（HTTP '+r.status+'）');
-        file = await fs.promises.open(temp,'wx');
-        const digest = createHash('sha256');
-        for await (const chunk of r.body) {
-          touch();
-          if (state.received + chunk.length > size) throw Error('下载大小与发布记录不符');
-          await file.writeFile(chunk);
-          digest.update(chunk);
-          state.received += chunk.length;
-        }
-        if (state.received!==size || digest.digest('hex')!==hash) throw Error('下载文件校验失败，请重试');
-        await file.close();file=null;
+        await downloads.download(url,temp,{size,limit:1024**3,hash,progress:data=>{
+          state={...state,...data};
+        }});
         await fs.promises.rename(temp,own(folder+filename));
-        state = {...state,phase:'done',file:dest};
+        state = {...state,phase:'done',received:size,file:dest};
         return status();
       } finally {
-        clearTimeout(timer);controller.abort();
-        if(file) await file.close();
         await fs.promises.rm(temp,{force:true});
       }
     });
@@ -97,6 +93,6 @@ function createUpdater({version, fetchImpl, own, dir}) {
     if(digest.digest('hex')!==release.hash)throw Error('安装包已改变，请重新下载');
     return file;
   }
-  return {check,download,status,verifiedInstaller};
+  return {check,download,status,verifiedInstaller,chooseSource:downloads.choose,cancel:downloads.cancel};
 }
 module.exports = {createUpdater};

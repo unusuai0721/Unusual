@@ -9,8 +9,36 @@ function validImage(buf, ext) {
   if (ext === '.gif') return ['GIF87a', 'GIF89a'].includes(buf.subarray(0, 6).toString());
   return ext === '.webp' && buf.subarray(0, 4).toString() === 'RIFF' && buf.subarray(8, 12).toString() === 'WEBP';
 }
+const BACKGROUND_KEY='appearance.background';
+const BACKGROUND_LIMIT=2*1024*1024;
+
+function backgroundView(entry){
+  return entry?{url:'/media/background.webp?v='+entry.id,palette:entry.palette}:{url:'',palette:[]};
+}
+
 export class Media {
   constructor(store) { this.store = store; this.paths = store.paths; }
+  background() { return backgroundView(this.store.getMeta(BACKGROUND_KEY,null)); }
+  saveBackground({data,palette}) {
+    if(typeof data!=='string'||data.length>Math.ceil(BACKGROUND_LIMIT/3)*4||
+        !/^[A-Za-z0-9+/]+={0,2}$/.test(data))throw Error('背景图片无效或超过 2 MB');
+    const image=Buffer.from(data,'base64');
+    if(image.length<20||image.length>BACKGROUND_LIMIT||!validImage(image,'.webp')||
+        image.readUInt32LE(4)!==image.length-8)throw Error('背景图片格式无效，请重新选择图片');
+    if(!Array.isArray(palette)||palette.length>6||palette.some(color=>!Array.isArray(color)||color.length!==3||
+        color.some((value,i)=>!Number.isInteger(value)||value<0||value>(i===0?359:100))))throw Error('背景配色格式无效');
+    const entry={id:randomBytes(8).toString('hex'),palette,data};
+    this.store.setMeta(BACKGROUND_KEY,entry);
+    return backgroundView(entry);
+  }
+  clearBackground() {
+    this.store.setMeta(BACKGROUND_KEY,null);
+    return backgroundView(null);
+  }
+  readBackground(id) {
+    const entry=this.store.getMeta(BACKGROUND_KEY,null);
+    return entry&&entry.id===id?Buffer.from(entry.data,'base64'):null;
+  }
   listEmoji = () => {
     if(this.emojiCache && Date.now()-this.emojiCache.at<5000)return structuredClone(this.emojiCache.items);
     const tags = this.store.getMeta('emoji.tags', {});

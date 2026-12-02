@@ -747,17 +747,26 @@ test('mention replies automatically quote real focus even when model emits plain
  const f=fixture(t,c=>{c.groups[0].quoteProbability=100;});await f.engine.receive(event('','91',{message:[{type:'at',data:{qq:'900'}},{type:'text',data:{text:'你好'}}]}));await settle(f.engine);
  assert.equal(f.calls.send[0].params.message[0].type,'reply');assert.equal(f.calls.send[0].params.message[0].data.id,'91');
 });
+function mockMemoryReview(f, answer) {
+  const generate=f.adapters.generate;
+  f.adapters.generate=async(provider,input)=>{
+    if(!input.system.startsWith('单独审核 QQ'))return generate(provider,input);
+    f.calls.generate.push({provider,...input});
+    return {text:JSON.stringify(answer),inputTokens:50,outputTokens:20};
+  };
+}
 test('learned expression is shared by persona across groups and preview but not other personas',async t=>{
  const f=fixture(t,c=>{c.groups.push({...c.groups[0],id:'456'});c.personas.push({...c.personas[0],id:'other'});});
+ mockMemoryReview(f,{style:[{text:'说话可爱一点。',evidence:'你以后说话可爱一点'}],facts:[]});
  await f.engine.receive(event('小星，你以后说话可爱一点','pref'));await settle(f.engine);assert.equal(f.engine.learning.get('default').text,'说话可爱一点。');
  await f.engine.receive(event('小星，你好','other-group',{group_id:'456'}));await settle(f.engine);assert.match(f.calls.generate.at(-1).system,/说话可爱一点/);
  await f.engine.preview({message:'你好',personaId:'default'});assert.match(f.calls.generate.at(-1).system,/说话可爱一点/);
  await f.engine.preview({message:'你好',personaId:'other'});assert.ok(!f.calls.generate.at(-1).system.includes('说话可爱一点'));
 });
 test('model learning JSON never reaches QQ text or history',async t=>{
- const f=fixture(t);f.store.setMeta('persona:learning:default',{...f.engine.learning.get('default'),count:7});
+ const f=fixture(t);
  f.adapters.generate=async()=>({text:'好呀<persona_update>{"add":["偶尔用短句接梗。"]}</persona_update>',inputTokens:50,outputTokens:20});
- await f.engine.receive(event());await settle(f.engine);assert.equal(f.engine.learning.get('default').text,'偶尔用短句接梗。');assert.ok(!JSON.stringify(f.calls.send).includes('persona_update'));assert.ok(!f.store.rows.at(-1).content.includes('persona_update'));
+ await f.engine.receive(event());await settle(f.engine);assert.equal(f.engine.learning.get('default').text,'');assert.ok(!JSON.stringify(f.calls.send).includes('persona_update'));assert.ok(!f.store.rows.at(-1).content.includes('persona_update'));
 });
 test('image priority admits a 600-character persona within 3500 budget and records missing address precisely',async t=>{
  const f=fixture(t,c=>{c.budget.maxInputTokens=3500;c.personas[0].prompt='自然聊天。'.repeat(115);});
@@ -778,7 +787,7 @@ test('diagnostics attribute TTS fallback to the correct incoming message',async 
 });
 
 
-test('plastic memory remembers a personal address, isolates identities and returns the exact command without LLM',async t=>{const f=fixture(t);await f.engine.receive(event('小星，以后叫我小主人','plast1'));await settle(f.engine);assert.match(f.engine.personality.render('default','123','777'),/小主人/);const n=f.calls.generate.length;await f.engine.receive(event('/可变人格','plast2'));await settle(f.engine);assert.equal(f.calls.generate.length,n);assert.ok(f.calls.send.at(-1).params.message.some(s=>s.type==='text'&&s.data.text.includes('QQ=777')));});
+test('plastic memory remembers a personal address, isolates identities and returns the exact command without LLM',async t=>{const f=fixture(t);mockMemoryReview(f,{style:[],facts:[{kind:'address',value:'小主人',evidence:'以后叫我小主人'}]});await f.engine.receive(event('小星，以后叫我小主人','plast1'));await settle(f.engine);assert.match(f.engine.personality.render('default','123','777'),/小主人/);const n=f.calls.generate.length;await f.engine.receive(event('/可变人格','plast2'));await settle(f.engine);assert.equal(f.calls.generate.length,n);assert.ok(f.calls.send.at(-1).params.message.some(s=>s.type==='text'&&s.data.text.includes('QQ=777')));});
 test('persistent voice request remains across replies and can be cancelled',async t=>{const f=fixture(t,c=>{c.voice.enabled=true;c.groups[0].voiceMode='auto';c.groups[0].voiceIntervalSec=9999;});await f.engine.receive(event('小星，后面的所有消息都发语音','voice-p1'));await settle(f.engine);await f.engine.receive(event('小星，今天怎么样','voice-p2'));await settle(f.engine);assert.equal(f.calls.synthesize.length,2);await f.engine.receive(event('小星，不用语音了，改回文字','voice-p3'));await settle(f.engine);assert.equal(f.calls.synthesize.length,2);});
 test('replies to other people use a third-person perspective without learning or taking their request',async t=>{
   const f=fixture(t,c=>{
@@ -878,7 +887,7 @@ test('long memory command sends all chunks despite ordinary reply cooldown witho
 
 test('voice decisions report exact TTS instructions and distinguish fallback from model tone',async t=>{const f=fixture(t,c=>{c.voice.enabled=true;c.groups[0].voiceMode='always';c.groups[0].dynamicVoiceTone=true;});await f.engine.receive(event('小星晚安','tone1'));await settle(f.engine);const d=f.store.getMeta('voice:last:123');assert.equal(d.instructions,f.calls.synthesize[0].config.instructions);assert.match(d.source,/本地语境规则/);assert.match(d.instructions,/睡前/);f.advance(1000);f.adapters.generate=async()=>({text:'[语音:轻快开心]你好',inputTokens:1,outputTokens:1});await f.engine.receive(event('小星你好','tone2'));await settle(f.engine);assert.match(f.store.getMeta('voice:last:123').source,/模型/);});
 
-test('explicit style preference is learned with evidence even without triggering a reply',async t=>{const f=fixture(t);await f.engine.receive(event('你以后说话能不能可爱点','style-no-reply'));await settle(f.engine);assert.equal(f.calls.generate.length,0);const state=f.engine.learning.get('default');assert.equal(state.text,'说话可爱一点。');assert.equal(state.sources[state.text].messageId,'style-no-reply');assert.equal(state.sources[state.text].senderId,'777');});
+test('independent review stores grounded style without needing a chat reply',async t=>{const f=fixture(t);mockMemoryReview(f,{style:[{text:'说话可爱一点。',evidence:'你以后说话能不能可爱点'}],facts:[]});await f.engine.receive(event('你以后说话能不能可爱点','style-no-reply'));await settle(f.engine);assert.equal(f.calls.generate.length,1);assert.equal(f.calls.send.length,0);assert.equal(f.store.usage[0].kind,'memory_review');const state=f.engine.learning.get('default');assert.equal(state.text,'说话可爱一点。');assert.equal(state.sources[state.text].messageId,'style-no-reply');assert.equal(state.sources[state.text].senderId,'777');});
 
 test('private relay collects group member and body across separate user messages',async t=>{const f=privateFixture(t);const base=f.adapters.onebotCall;f.adapters.onebotCall=async(c,a,p)=>a==='get_group_member_list'?[{user_id:456,nickname:'小桃'}]:base(c,a,p);await f.engine.receive(friendEvent('去测试群那个群@小桃','rp1'));await settle(f.engine);await f.engine.receive(friendEvent('123','rp2'));await settle(f.engine);await f.engine.receive(friendEvent('说你好','rp3'));await settle(f.engine);assert.equal(f.calls.generate.length,0);assert.ok(f.calls.send.some(c=>c.action==='send_group_msg'&&c.params.group_id==='123'&&c.params.message.some(m=>m.type==='text'&&m.data.text==='你好')));});
 

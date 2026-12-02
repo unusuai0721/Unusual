@@ -171,7 +171,7 @@ export async function generate(provider, options = {}) {
     // Flash 2.5 supports zero thinking budget. Pro requires reasoning and is left untouched.
     if (/^gemini-2\.5-flash(?:-|$)/.test(modelId)) generationConfig.thinkingConfig = { thinkingBudget: 0 };
     const response = await request(url, {
-      headers: key ? { 'x-goog-api-key': key } : {},
+      headers: key ? { 'x-goog-api-key': key } : {}, timeoutMs:options.timeoutMs,
       body: { contents, ...(options.memeTool===true?{tools:[{functionDeclarations:[{name:MEME_TOOL.name,description:MEME_TOOL.description,parameters:{type:'OBJECT',properties:{query:{type:'STRING',description:'要查询的梗名或缩写，最多120字'}},required:['query']}}]}]}:{}), ...(systemParts.length ? { systemInstruction: { parts: [{ text: systemParts.join('\n\n') }] } } : {}), generationConfig },
     });
     if (response.error) throw new AdapterError('Gemini 返回错误，请检查模型、密钥和额度。', 'PROVIDER_ERROR');
@@ -196,7 +196,7 @@ export async function generate(provider, options = {}) {
   };
   // This is a documented DeepSeek extension; do not send it to unrelated compatible APIs.
   if (url.hostname === 'api.deepseek.com' && /^deepseek-/.test(model)) body.thinking = { type: 'disabled' };
-  const response = await request(url, { headers: authHeaders(provider.apiKey), body });
+  const response = await request(url, { headers: authHeaders(provider.apiKey), body, timeoutMs:options.timeoutMs });
   if (response.error) throw new AdapterError('模型接口返回错误，请检查模型、密钥和额度。', 'PROVIDER_ERROR');
   if (!Array.isArray(response.choices)) throw new AdapterError('模型接口缺少 choices，请检查接口类型。', 'INVALID_RESPONSE');
   const content = response.choices[0]?.message?.content;

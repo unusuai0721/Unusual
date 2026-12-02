@@ -284,3 +284,51 @@ test('AI emoji tagging uses the selected vision model, validates the output and 
   assert.equal((await call('/api/status')).data.summary.todayUsage.totalTokens,124);
   assert.equal((await call('/api/emoji')).data.items[0].tags[0],'拍手');
 });
+
+
+test('unified manual memory editing rolls back both sections on stale revisions',async t=>{
+  const {app,call}=await fixture(t);
+  const config=app.store.config;
+  config.personas.push({id:'p',name:'统一编辑',prompt:'测试'});
+  assert.equal((await call('/api/config',{method:'PUT',body:config})).status,200);
+  const path='/api/plastic-memory';
+  const body={id:'p',style:{text:'说话简短',enabled:true,revision:0},
+    personality:{text:'记录旧稿',enabled:true,revision:99,entries:[]}};
+  assert.equal((await call(path,{method:'PUT',body})).status,409);
+  let value=(await call(path+'?id=p')).data;
+  assert.equal(value.style.text,'');
+  body.personality.revision=0;
+  assert.equal((await call(path,{method:'PUT',body})).status,200);
+  value=(await call(path+'?id=p')).data;
+  assert.equal(value.style.text,'说话简短');
+  assert.equal(value.personality.text,'记录旧稿');
+});
+
+
+test('custom desktop background is private, validated, persistent, and reversible',async t=>{
+  const f=await fixture(t,{startEngine:false});
+  const endpoint='/api/appearance';
+  const original=(await f.call(endpoint)).data;
+  assert.deepEqual(original,{url:'',palette:[]});
+  assert.equal((await f.call(endpoint,{auth:false})).status,401);
+
+  const data='UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA';
+  const palette=[[160,45,32],[29,67,45]];
+  const saved=await f.call(endpoint,{method:'PUT',body:{data,palette}});
+  assert.equal(saved.status,200);
+  assert.match(saved.data.url,/^\/media\/background\.webp\?v=[a-f0-9]{16}$/);
+  assert.deepEqual(saved.data.palette,palette);
+  assert.equal((await fetch(f.base+saved.data.url)).status,401);
+  const image=await fetch(f.base+saved.data.url,{headers:{cookie:f.cookie}});
+  assert.equal(image.headers.get('content-type'),'image/webp');
+  assert.equal(Buffer.from(await image.arrayBuffer()).toString('base64'),data);
+  assert.equal((await f.call(endpoint,{method:'PUT',body:{data:'PHN2Zz4=',palette}})).status,400);
+  assert.equal((await f.call(endpoint,{method:'PUT',body:{data,palette:[[361,7,60]]}})).status,400);
+  assert.deepEqual((await f.call(endpoint)).data,saved.data);
+
+  await f.app.close();
+  const restarted=await fixture(t,{root:f.root,startEngine:false});
+  assert.deepEqual((await restarted.call(endpoint)).data,saved.data);
+  assert.deepEqual((await restarted.call(endpoint,{method:'DELETE',body:{}})).data,original);
+  assert.equal((await restarted.call(saved.data.url)).status,404);
+});

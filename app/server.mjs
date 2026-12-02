@@ -144,6 +144,15 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       }
       if (!admin(req)) throw error(401, '请从启动入口打开管理界面');
       if (method !== 'GET' && method !== 'HEAD' && !(req.headers['content-type'] || '').startsWith('application/json')) throw error(415, '请使用 application/json');
+      if (route === '/api/appearance' && method === 'GET') return respond(res,200,media.background());
+      if (route === '/api/appearance' && method === 'PUT') return respond(res,200,media.saveBackground(jsonBody(await body(req,3*1024*1024))));
+      if (route === '/api/appearance' && method === 'DELETE') return respond(res,200,media.clearBackground());
+      if (route === '/media/background.webp' && method === 'GET') {
+        const image=media.readBackground(url.searchParams.get('v'));
+        if(!image)throw error(404,'未找到背景图片');
+        res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':'private, no-store','Content-Length':image.length});
+        return res.end(image);
+      }
       if (method === 'GET' && route === '/api/status') {
         const c = store.config, summary = store.summary(), engineStatus = engine.status();
         const eventAt = engineStatus.lastEventAt;
@@ -183,6 +192,20 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if(route==='/api/official/status'&&method==='GET')return respond(res,200,official.status());
       if(route==='/api/official/connect'&&method==='POST'){const c=store.config;c.official.enabled=true;store.saveConfig(c);official.stop();await official.drain();official.start();return respond(res,200,{ok:true});}
       if(route==='/api/official/disconnect'&&method==='POST'){const c=store.config;c.official.enabled=false;store.saveConfig(c);official.stop();await official.drain();return respond(res,200,{ok:true});}
+      if(route==='/api/plastic-memory'&&(method==='GET'||method==='PUT')){
+        const data=method==='PUT'?jsonBody(await body(req,262144)):null;
+        const id=data?.id||url.searchParams.get('id');
+        if(!store.config.personas.some(p=>p.id===id))throw error(404,'请先保存这个人设');
+        if(data){
+          store.db.exec('BEGIN IMMEDIATE');
+          try{
+            engine.learning.edit(id,data.style||{});
+            engine.personality.edit(id,data.personality||{});
+            store.db.exec('COMMIT');
+          }catch(err){store.db.exec('ROLLBACK');throw err;}
+        }
+        return respond(res,200,{style:engine.learning.get(id),personality:engine.personality.get(id)});
+      }
       if(route==='/api/persona-personality'&&method==='GET'){const id=url.searchParams.get('id');if(!store.config.personas.some(p=>p.id===id))throw error(404,'人设不存在');return respond(res,200,engine.personality.get(id));}
       if(route==='/api/persona-personality'&&method==='PUT'){const d=jsonBody(await body(req,100000));return respond(res,200,engine.personality.edit(d.id,d));}
       if(route==='/api/persona-learning'&&method==='GET'){const id=url.searchParams.get('id');if(!store.config.personas.some(p=>p.id===id))throw error(404,'请先保存这个人设');return respond(res,200,engine.learning.get(id));}
@@ -190,6 +213,7 @@ export async function createApp({ root = ROOT, port = 3210, adapterOverrides, of
       if(route==='/api/moments/publish' && method==='POST'){await checkBridge();if(momentsJob)throw error(409,'动态正在处理');momentsJob=moments.tick(true);try{return respond(res,200,await momentsJob);}finally{momentsJob=null;}}
       if(route==='/api/moments' && method==='GET')return respond(res,200,{...moments.state(),replyStatus:store.getMeta('moments:replyStatus',null),pollStatus:store.getMeta('moments:pollStatus',null)});
       if(route==='/api/moments/web' && method==='PUT')return respond(res,200,moments.setWeb(jsonBody(await body(req,4096)).web));
+      if(route==='/api/moments/profile' && method==='DELETE')return respond(res,200,moments.removeProfile(jsonBody(await body(req,4096)).name));
       if(route==='/api/moments' && method==='PUT')return respond(res,200,moments.save(jsonBody(await body(req,48000))));
       if(route==='/api/qq/group-members'&&method==='GET'){
         const members=await engine.groupMentionMembers(url.searchParams.get('groupId')||'');

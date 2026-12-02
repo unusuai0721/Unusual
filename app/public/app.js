@@ -1,10 +1,36 @@
 'use strict';
 const themeControl=document.querySelector('#theme-toggle');
+const themeFragmentColors={
+  dark:[[156,37,67],[173,33,69],[135,32,72],[92,32,71],[150,24,78],[165,39,61]],
+  light:[[183,56,44],[209,62,53],[277,55,58],[34,77,46],[341,58,56],[147,51,43]],
+};
+let appearance={url:'',palette:[]};
+let fragmentColors=themeFragmentColors.light;
+let appearanceBusy=false;
+
+function syncFragmentColors(){
+  const dark=document.documentElement.dataset.theme==='dark';
+  fragmentColors=appearance.palette.length?appearance.palette.map(([h,s,l])=>[
+    h,Math.min(83,s),dark?Math.round(54+l*.24):Math.round(31+l*.22),
+  ]):themeFragmentColors[dark?'dark':'light'];
+}
+
+function applyAppearance(value){
+  appearance=value?.url&&/^\/media\/background\.webp\?v=[a-f0-9]{16}$/.test(value.url)
+    ?value:{url:'',palette:[]};
+  const root=document.documentElement;
+  root.classList.toggle('has-custom-background',!!appearance.url);
+  if(appearance.url)root.style.setProperty('--wallpaper','url("'+appearance.url+'")');
+  else root.style.removeProperty('--wallpaper');
+  syncFragmentColors();
+}
+
 function applyTheme(dark){
   document.documentElement.dataset.theme=dark?'dark':'light';
   themeControl.setAttribute('aria-pressed',String(dark));
   themeControl.title=dark?'切换到日间模式':'切换到黑夜模式';
   document.querySelector('meta[name="theme-color"]').content=dark?'#151c19':'#f7f8f5';
+  syncFragmentColors();
 }
 let savedTheme;
 try{savedTheme=localStorage.getItem('unusual.theme');}catch{}
@@ -12,6 +38,7 @@ applyTheme(savedTheme==='dark');
 themeControl.addEventListener('click',()=>{
   const dark=document.documentElement.dataset.theme!=='dark';
   applyTheme(dark);
+  if(S.page==='appearance')renderPage();
   try{localStorage.setItem('unusual.theme',dark?'dark':'light');}catch{}
 });
 
@@ -44,6 +71,7 @@ const icons = {
   smile:'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M8 14s1.5 3 4 3 4-3 4-3M8 8h.01M16 8h.01',
   tools:'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0L21 6a6 6 0 0 1-7.7 7.7l-7.1 7.1a2 2 0 0 1-3-3l7.1-7.1A6 6 0 0 1 18 3z',
   code:'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16',
+  palette:'M12 3a9 9 0 1 0 0 18h1a2.5 2.5 0 0 0 2-4c-.5-.7 0-2 1-2h2a3 3 0 0 0 3-3 9 9 0 0 0-9-9zM7.5 11h.01M10 7h.01M14 7h.01M17 10h.01',
   settings:'M12 8a4 4 0 1 1 0 8 4 4 0 0 1 0-8M9 3l-1 3-3 1-2 4 2 3v4l4 3 3-1 3 1 4-3v-4l2-3-2-4-3-1-1-3z',
   logs:'M7 3h10l3 3v15H4V3zM8 9h8M8 13h8M8 17h5',
   arrow:'M5 12h14M14 7l5 5-5 5', check:'M5 12l4 4L19 6',plus:'M12 5v14M5 12h14',
@@ -66,9 +94,9 @@ const time = value => value ? new Date(value).toLocaleString('zh-CN',{hour12:fal
 const shortTime = value => value ? new Date(value).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Shanghai'}) : '—';
 const id = prefix => `${prefix}_${crypto.randomUUID().slice(0,8)}`;
 const pages = [
-  ['setup','快速开始','bolt','工作台'],['overview','总览','grid'],['activity','运行与用量','bolt'],['preview','对话预览','chat'],['groups','QQ 会话','users'],['moments','QQ 动态','globe'],
-  ['official','QQ 官方机器人','users'],['personas','人设管理','persona','能力与内容'],['providers','模型与 API','cpu'],['history','聊天记录','clock'],['contexts','上下文与记忆','clock'],['backups','备份与恢复','download'],['memewiki','梗百科','chat'],['emoji','表情包','smile'],['voice','Breeze 语音','mic'],['tools','联网搜索','tools'],
-  ['api','对外 API','code','本地服务'],['settings','设置与用量','settings'],['updates','软件更新','download'],['logs','运行日志','logs'],['guide','使用教程','info'],
+  ['setup','快速开始','bolt'],['overview','总览','grid'],['activity','运行与用量','bolt'],['preview','对话预览','chat'],['groups','QQ 会话','users'],['moments','QQ 动态','globe'],
+  ['official','QQ 官方机器人','users'],['personas','人设管理','persona'],['providers','模型与 API','cpu'],['history','聊天记录','clock'],['contexts','上下文与记忆','clock'],['backups','备份与恢复','download'],['memewiki','梗百科','chat'],['emoji','表情包','smile'],['voice','Breeze 语音','mic'],['tools','联网搜索','tools'],
+  ['api','对外 API','code'],['appearance','外观','palette'],['settings','设置与用量','settings'],['updates','软件更新','download'],['logs','运行日志','logs'],['guide','使用教程','info'],
 ];
 
 const BreezeUI={models:[],voices:[],loaded:false,page:1,more:false,total:0,search:'',language:'zh',favorites:false,category:null,localFavorites:[],updatedAt:null};
@@ -121,11 +149,155 @@ function badge(text,kind=''){return `<span class="badge ${kind}">${esc(text)}</s
 function groupName(groupId){return S.config.groups.find(g=>g.id===groupId)?.name||({'preview':'对话预览','api':'对外 API'}[groupId])||groupId;}
 function safeUrl(value){try{const url=new URL(value,location.origin);return ['http:','https:'].includes(url.protocol)?esc(url.href):'#';}catch{return '#';}}
 
+const sidebarGroups=[
+  {id:'workspace',label:'工作台',pages:['setup','overview','preview','groups','moments']},
+  {id:'features',label:'能力与内容',pages:['personas','history','memewiki','emoji','voice','appearance']},
+];
+const sidebarOrderKey='unusual.sidebarOrder';
+const compactSidebar=window.matchMedia('(max-width:650px)');
+let sidebarDrag;
+
+function savedSidebarOrder(){
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(sidebarOrderKey));}catch{}
+  return Object.fromEntries(sidebarGroups.map(({id,pages:keys})=>{
+    const prior=Array.isArray(saved?.[id])?saved[id].filter(key=>keys.includes(key)):[];
+    return [id,[...new Set([...prior,...keys])]];
+  }));
+}
+
+const sidebarOrder=savedSidebarOrder();
+
+function sidebarNavigation(){
+  return sidebarGroups.map(({id,label})=>{
+    const items=sidebarOrder[id].map(key=>{
+      const [,name,glyph]=pages.find(page=>page[0]===key);
+      return '<div class="sidebar-nav-row" data-sidebar-page="'+key+'">'+
+        '<button type="button" class="nav-item" data-page="'+key+'" aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" title="'+esc(name)+'">'+
+        icon(glyph)+'<span>'+esc(name)+'</span></button>'+
+        '<button type="button" class="nav-grip" draggable="true" tabindex="-1" aria-label="拖动排序：'+esc(name)+'" title="按住六点拖动排序"></button></div>';
+    }).join('');
+    return '<section class="sidebar-nav-section"><div class="nav-label">'+esc(label)+'</div>'+
+      '<div class="sidebar-nav-list" data-sidebar-group="'+id+'" role="group" aria-label="'+esc(label)+'">'+items+'</div></section>';
+  }).join('');
+}
+
+function moveSidebarPage(list,item,before){
+  if(item.nextElementSibling===before)return false;
+  list.insertBefore(item,before);
+  sidebarOrder[list.dataset.sidebarGroup]=Array.from(list.children,row=>row.dataset.sidebarPage);
+  try{localStorage.setItem(sidebarOrderKey,JSON.stringify(sidebarOrder));}catch{}
+  return true;
+}
+
+function sidebarInsertPosition(list,x,y){
+  const compact=compactSidebar.matches;
+  const items=Array.from(list.children).filter(item=>item!==sidebarDrag.item);
+  const before=items.find(item=>{
+    const bounds=item.getBoundingClientRect();
+    return compact?x<bounds.left+bounds.width/2:y<bounds.top+bounds.height/2;
+  })||null;
+  return {before,marker:before||items.at(-1),after:!before};
+}
+
+function markSidebarInsertion(marker,after=false){
+  if(!sidebarDrag||sidebarDrag.marker===marker&&sidebarDrag.after===after)return;
+  sidebarDrag.marker?.classList.remove('nav-insert-before','nav-insert-after');
+  sidebarDrag.marker=marker;
+  sidebarDrag.after=after;
+  marker?.classList.add(after?'nav-insert-after':'nav-insert-before');
+}
+
+function endSidebarDrag(){
+  if(!sidebarDrag)return;
+  markSidebarInsertion(null);
+  sidebarDrag.item.classList.remove('nav-being-dragged');
+  sidebarDrag=null;
+}
+
+document.addEventListener('dragstart',event=>{
+  const grip=event.target.closest('.sidebar .nav-grip');
+  const item=grip?.closest('[data-sidebar-page]');
+  if(!item||!event.dataTransfer)return;
+  endSidebarDrag();
+  sidebarDrag={item,list:item.parentElement,marker:null,after:false};
+  event.dataTransfer.effectAllowed='move';
+  event.dataTransfer.setData('application/x-unusual-sidebar-page',item.dataset.sidebarPage);
+  const box=item.getBoundingClientRect();
+  event.dataTransfer.setDragImage(item,event.clientX-box.left,event.clientY-box.top);
+  item.classList.add('nav-being-dragged');
+});
+
+document.addEventListener('dragover',event=>{
+  if(!sidebarDrag)return;
+  const list=event.target.closest('.sidebar-nav-list');
+  if(list!==sidebarDrag.list){markSidebarInsertion(null);return;}
+  event.preventDefault();
+  event.dataTransfer.dropEffect='move';
+  const position=sidebarInsertPosition(list,event.clientX,event.clientY);
+  markSidebarInsertion(position.marker,position.after);
+});
+
+document.addEventListener('drop',event=>{
+  if(!sidebarDrag)return;
+  const list=event.target.closest('.sidebar-nav-list');
+  if(list===sidebarDrag.list){
+    event.preventDefault();
+    const position=sidebarInsertPosition(list,event.clientX,event.clientY);
+    moveSidebarPage(list,sidebarDrag.item,position.before);
+  }
+  endSidebarDrag();
+});
+
+document.addEventListener('dragend',endSidebarDrag);
+
+document.addEventListener('keydown',event=>{
+  if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;
+  const button=event.target.closest('.sidebar .nav-item');
+  const item=button?.closest('[data-sidebar-page]');
+  if(!item)return;
+  event.preventDefault();
+  const upward=event.key==='ArrowUp';
+  const neighbor=upward?item.previousElementSibling:item.nextElementSibling;
+  if(!neighbor)return;
+  const list=item.parentElement;
+  if(moveSidebarPage(list,item,upward?neighbor:neighbor.nextElementSibling)){
+    button.focus({preventScroll:true});
+    const position=Array.from(list.children).indexOf(item)+1;
+    toast(button.querySelector('span').textContent+' 已移到第 '+position+' 项');
+  }
+});
+
+function setUpSidebarScrollbar(nav){
+  const idleDelay=1500;
+  let lastActivity=0;
+  let idleTimer;
+  function hideWhenIdle(){
+    const remaining=idleDelay-(performance.now()-lastActivity);
+    if(remaining>0){
+      idleTimer=setTimeout(hideWhenIdle,remaining);
+    }else{
+      idleTimer=undefined;
+      nav.classList.remove('sidebar-scrolling');
+    }
+  }
+  function reveal(){
+    lastActivity=performance.now();
+    if(idleTimer!==undefined)return;
+    nav.classList.add('sidebar-scrolling');
+    idleTimer=setTimeout(hideWhenIdle,idleDelay);
+  }
+  for(const event of ['scroll','wheel','pointerenter','pointermove','pointerdown','focusin','dragover']){
+    nav.addEventListener(event,reveal,{passive:true});
+  }
+}
+
 function shell(){
-  $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark">✦</div><div class="brand-copy"><div class="brand-name">Unusual</div><div class="brand-caption">UNUSUAL COMPANION</div></div></div><nav aria-label="主导航">${pages.filter(p=>!['activity','providers','tools','api','settings','logs','guide','backups','official','contexts','updates'].includes(p[0])).map(([key,label,ico,section])=>`${section?`<div class="nav-label">${section}</div>`:''}<button class="nav-item" data-page="${key}" title="${label}">${icon(ico)}<span>${label}</span></button>`).join('')}<button class="nav-item" data-action="open-settings">${icon('settings')}<span>设置</span></button></nav><div class="function-search"><label for="function-search">搜索功能</label><input id="function-search" type="search" placeholder="搜索功能和设置" autocomplete="off" aria-controls="function-results"><div id="function-results" hidden></div></div><div class="side-bottom"><div class="local-badge">运行在你的电脑上</div><div class="side-note">本地存储 · 配置与记录保存在本机</div></div></aside><main class="workspace"><header class="topbar"><div class="breadcrumb">我的工作空间 <span>/</span> <strong id="breadcrumb-title">总览</strong></div><div class="top-actions"><span id="top-status" class="top-state"><i class="dot"></i>本地服务在线</span><span id="save-state" class="save-state"></span><button id="save-config" class="button small" data-action="save"></button></div></header><div id="content" class="content"></div></main></div>`;
+  $('#app').innerHTML=`<div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-mark">✦</div><div class="brand-copy"><div class="brand-name">Unusual</div><div class="brand-caption">UNUSUAL COMPANION</div></div></div><nav aria-label="主导航">${sidebarNavigation()}<button class="nav-item" data-action="open-settings">${icon('settings')}<span>设置</span></button></nav><div class="function-search"><label for="function-search">搜索功能</label><input id="function-search" type="search" placeholder="搜索功能和设置" autocomplete="off" aria-controls="function-results"><div id="function-results" hidden></div></div><div class="side-bottom"><div class="local-badge">运行在你的电脑上</div><div class="side-note">本地存储 · 配置与记录保存在本机</div></div></aside><main class="workspace"><header class="topbar"><div class="breadcrumb">我的工作空间 <span>/</span> <strong id="breadcrumb-title">总览</strong></div><div class="top-actions"><span id="top-status" class="top-state"><i class="dot"></i>本地服务在线</span><span id="save-state" class="save-state"></span><button id="save-config" class="button small" data-action="save"></button></div></header><div id="content" class="content"></div></main></div>`;
+  setUpSidebarScrollbar($('.sidebar nav'));
   renderPage();renderSaveState();updateStatusPill();
 }
-function pageRenderers(){return {moments:momentsPage,setup,guide,overview,activity:activityPage,memewiki:memePage,preview,groups,official:officialPage,personas,providers,history:historyPage,contexts,backups:backupPage,emoji,tools:toolbox,voice:voicePage,api:apiPage,settings,updates:updatesPage,logs};}
+function pageRenderers(){return {moments:momentsPage,setup,guide,overview,activity:activityPage,memewiki:memePage,preview,groups,official:officialPage,personas,providers,history:historyPage,contexts,backups:backupPage,emoji,tools:toolbox,voice:voicePage,api:apiPage,settings,appearance:appearancePage,updates:updatesPage,logs};}
 const quoteProbabilitySteps=[1,5,10,20,35,50,75,100];
 const sliderEffects={
   count:['translateY(14px) scale(.93)','translateY(-5px) scale(1.15)'],
@@ -232,6 +404,7 @@ const pageEntryEffects={
     settle:[{offset:.75,transform:'translate(-3px, 2px) skewX(.3deg)'}]},
   api: {duration:390,origin:'left center',from:'translateX(-43px) scaleX(.88)',
     settle:[{offset:.76,transform:'translateX(2px) scaleX(1.015)'}]},
+  appearance: {duration:425,from:'translateY(18px) scale(.97)'},
   settings: {duration:430,from:'translateY(40px) scale(.92)',
     settle:[{offset:.69,transform:'translateY(-5px) scale(1.018)'}]},
   updates: {duration:470,origin:'center top',from:'translateY(-62px) scale(.93)',
@@ -244,6 +417,71 @@ const pageEntryEffects={
 const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
 let pageEntryMotion;
 let navigationRevision=0;
+
+const navFragmentDirections={
+  setup:-40, overview:8, preview:61, groups:-125, moments:-71, personas:35,
+  history:136, memewiki:-14, emoji:89, voice:-98, appearance:-9, 'open-settings':-167,
+};
+const navFragmentSizes={
+  triangle:[14,23], circle:[5,12], square:[7,14], cross:[9,16],
+  diamond:[8,16], chip:[8,16], line:[10,18],
+};
+const navFragmentTypes=Object.keys(navFragmentSizes);
+const randomBetween=(min,max)=>min+Math.random()*(max-min);
+const formatFragmentColor=([h,s,l])=>'hsl('+Math.round(h)+' '+Math.round(s)+'% '+Math.round(l)+'%)';
+function pickFragmentColor(){
+  const [h,s,l]=fragmentColors[Math.floor(Math.random()*fragmentColors.length)];
+  return formatFragmentColor([h+randomBetween(-5,5),s,l+randomBetween(-6,6)]);
+}
+let navBurst;
+let navBurstTimer;
+
+function playNavFragments(event){
+  const button=event.target.closest('.sidebar .nav-item');
+  if(!button||button.disabled||reduceMotion.matches)return;
+  navBurst?.remove();
+  clearTimeout(navBurstTimer);
+
+  const box=button.getBoundingClientRect();
+  const x=event.detail?event.clientX:box.left+box.width/2;
+  const y=event.detail?event.clientY:box.top+box.height/2;
+  const heading=navFragmentDirections[button.dataset.page||button.dataset.action]??0;
+  const direction=(heading+randomBetween(-16,16))*Math.PI/180;
+  const burst=document.createElement('span');
+  burst.className='nav-fragments';
+  burst.setAttribute('aria-hidden','true');
+  burst.style.left=x+'px';
+  burst.style.top=y+'px';
+  burst.style.setProperty('--pulse-color',pickFragmentColor());
+
+  const shapes=[...navFragmentTypes,'triangle'];
+  while(shapes.length<10)shapes.push(navFragmentTypes[Math.floor(Math.random()*navFragmentTypes.length)]);
+  for(let index=0;shapes.length;index++){
+    const shape=shapes.splice(Math.floor(Math.random()*shapes.length),1)[0];
+    const angle=direction+randomBetween(-1.45,1.45)+(index<7?0:Math.PI);
+    const radius=index<7?randomBetween(35,95):randomBetween(22,58);
+    const dx=Math.max(6-x,Math.min(window.innerWidth-x-6,Math.cos(angle)*radius));
+    const dy=Math.max(6-y,Math.min(window.innerHeight-y-6,Math.sin(angle)*radius));
+    const fragment=document.createElement('span');
+    fragment.dataset.shape=shape;
+    if(['triangle','circle','square','diamond'].includes(shape)&&Math.random()>.55)fragment.className='nav-fragment-outline';
+    fragment.style.setProperty('--dx',dx.toFixed(1)+'px');
+    fragment.style.setProperty('--dy',dy.toFixed(1)+'px');
+    fragment.style.setProperty('--size',randomBetween(...navFragmentSizes[shape]).toFixed(1)+'px');
+    fragment.style.setProperty('--ink-color',pickFragmentColor());
+    fragment.style.setProperty('--turn',randomBetween(-85,85).toFixed(1)+'deg');
+    fragment.style.setProperty('--spin',randomBetween(-145,145).toFixed(1)+'deg');
+    fragment.style.setProperty('--duration',Math.round(randomBetween(475,632))+'ms');
+    fragment.style.setProperty('--delay',Math.round(randomBetween(0,18))+'ms');
+    burst.append(fragment);
+  }
+  document.body.append(burst);
+  navBurst=burst;
+  navBurstTimer=setTimeout(()=>{
+    burst.remove();
+    navBurst=null;
+  },675);
+}
 
 function playPageEntry(page){
   const effect=pageEntryEffects[page];
@@ -291,7 +529,7 @@ async function navigate(page){
     if(page==='history')await loadHistory();
     if(page==='contexts')await loadContexts();
     if(page==='backups')await loadBackups();
-    if(page==='personas'){await loadLearning();await loadPersonality();await loadContexts();}
+    if(page==='personas'){await loadPlasticMemory();await loadContexts();}
     if(page==='emoji')await loadEmoji();
     if(page==='groups'){await loadBudgetEstimate();await loadEmoji();if(S.page==='groups')renderPage();}
     if(page==='logs')await loadLogs();
@@ -372,7 +610,7 @@ function interactionSettings(g,p){
 function groupEditor(g,p){return `${budgetEstimatePanel(g.id)}`+`${button('重新应用人设（新上下文）','reset-group-context','refresh','secondary',`data-id="${esc(g.id)}"`)}<p class="field-help">开始新上下文，保留历史与可塑性记忆。每次请求读取当前人设；重新应用后在历史前后携带完整基础人设，可能增加输入消耗。</p>${privateSettings(g,p)}${panelHead(g.name||'群聊设置',`${g.id.startsWith('private:')?'好友 QQ':g.channel==='official'?'官方机器人群':'QQ群号'} ${g.id.replace('private:','')}`,button('删除','delete-group','trash','ghost small',`data-id="${esc(g.id)}"`))}<div id="group-reply-status">${groupReplyStatus(g.id)}</div>${toggle('启用这个会话',`${p}.enabled`,'还需在总览或设置中开启 QQ 自动聊天总开关。')}<div class="divider"></div><div class="form-grid">${field('会话名称',`${p}.name`)}${field('回复方式',`${p}.replyMode`,{options:[['smart','自然参与 · 关键词 + 概率'],['all','每条消息都尝试回应'],['keywords','匹配关键词时回应'],['mention',g.id.startsWith('private:')?'直接回应好友':'仅被 @ 时回应']],hint:'自然参与无需被 @。冷却中的已触发消息会合并排队，最长等待 5 分钟；仍受安静时段与额度限制。'})}${field('使用人设',`${p}.personaId`,{options:optionsFor('personas'),hint:'切换并保存后，从新上下文开始；旧聊天记录保留。'})}${field('使用模型',`${p}.providerId`,{options:optionsFor('providers')})}${field('触发关键词',`${p}.keywords`,{type:'list',hint:'用逗号分隔，例如：小星，大家，今天'})}<label class="field"><span>自然参与概率 <output>${Math.round((g.replyProbability??.08)*100)}%</output></span><input type="range" min="0" max="100" data-range-motion="participation" data-bind="${p}.replyProbability" data-percent="true" value="${Math.round((g.replyProbability??.08)*100)}"><small>控制自然参与模式下普通消息触发回复的机会。明确 @、引用或命中关键词可单独触发。</small></label>${field('回复冷却（秒）',`${p}.cooldownSec`,{type:'number',min:0})}${field('连续消息合并等待（秒）',`${p}.debounceSec`,{type:'number',min:0,max:60,hint:'短时间的多条聊天消息合并成一次请求，减少消耗。'})}${field('每小时最多回复',`${p}.maxRepliesPerHour`,{type:'number',min:1,step:1,hint:'可自定义任意正整数，不再限制 300 条。旁边显示已生效设置的最近 60 分钟滑动统计（约 12 秒刷新）；修改后需保存。仍独立于 Token 预算。'})}${field('忽略的 QQ 号',`${p}.ignoreUserIds`,{type:'list',hint:'以逗号分隔，建议添加其他机器人 QQ 号。'})}${field('安静时段开始',`${p}.quietStart`,{type:'time'})}${field('安静时段结束',`${p}.quietEnd`,{type:'time',hint:'按北京时间。开始与结束相同时不启用安静时段。'})}</div>${groupTurnSettings(g,p)}${replyBatchSettings(g,p)}${toggle('被 @ 时也触发回复',`${p}.mentionReply`,'不受接话概率影响。冷却中会排队，仍遵守安静时段与额度限额。')}${toggle('识别聊天图片和图片表情',`${p}.visionEnabled`,'需要所选模型支持识图。每次最多读取最近 90 秒内的一张图片，最大 5 MB；低分辨率识别，不额外调用一次模型。')}${toggle('允许自动发送表情包',`${p}.autoEmoji`,'只会选择软件目录中已有的表情。')}<label class="field"><span>自动表情概率 · 从低到高 <output>${g.emojiProbability??5}%</output></span><input type="range" min="0" max="100" step="5" data-bind="${p}.emojiProbability" data-range-motion="emoji" value="${g.emojiProbability??5}"><small>0% 不主动配图，100% 每次符合条件的文字回复都配图；明确要求表情时不受概率限制，语音回复不混发图片。</small></label>${interactionSettings(g,p)}${field('回复形式',`${p}.voiceMode`,{options:[['text','只发文字'],['auto','自动混合 · 自主选择文字或语音'],['always','全部转语音']],hint:'自动混合无需你每次要求；仍需触发回复。想在冷场主动说话，还需开启下方主动发起话题。'})}${toggle('根据聊天自动生成语气',`${p}.dynamicVoiceTone`,'关掉后使用会话或全局语气，用户明确指定的语气依然有效。开启时利用同一次聊天模型请求按语境生成。')}${field('自动混合：语音最短间隔（秒）',`${p}.voiceIntervalSec`,{type:'number',min:0})}${field('自动混合：语音最长字数',`${p}.voiceMaxChars`,{type:'number',min:10,max:1000,hint:'超过长度或尚在间隔内，本次改发文字，不丢掉回复。'})}${field('当前会话音色 ID（留空用全局）',`${p}.voiceId`)}${field('当前会话语气（留空用全局）',`${p}.voiceInstructions`,{type:'textarea',rows:2})}<div class="divider"></div><h3>主动聊一聊</h3>${toggle('主动发起话题',`${p}.proactive.enabled`,'按间隔发起对话，并遵守当前会话安静时段。')}<div class="form-grid">${toggle('主动发言时随机抽取一个梗',`${p}.proactive.randomMeme`,'开启后从本地梗库抽取一条，避开本会话最近 20 个已发梗。关闭后，主动发言不抽取或查询梗库，仍按下方的主动聊天引导生成。')}<p id="proactive-meme-status" class="field-help">${esc(proactiveMemeStatus(g.id))}</p>${field('主动消息间隔（分钟）',`${p}.proactive.intervalMin`,{type:'number',min:5})}${field('主动聊天引导',`${p}.proactive.prompt`,{type:'textarea',rows:2})}</div><div class="divider"></div><h3>提示词与上下文</h3><p class="field-help">每次模型请求都带上当前人设。重新应用会取消当前会话等待中的回复并开始新上下文，历史记录保留；此操作不调用模型，也不直接向群发送消息。</p><div class="divider"></div><h3>手动发送到这个会话</h3><p class="field-help">以下操作会真实发送 QQ 消息。请先保存设置；发送同样受总开关、安静时段和冷却限制。</p><label class="field section-gap"><span>消息内容</span><textarea id="manual-message" placeholder="写一条聊天消息，可在下方搭配本地表情…" rows="3"></textarea></label><label class="field section-gap"><span>搭配表情（可单独发送）</span><select id="manual-emoji"><option value="">不发送表情</option>${[...S.emoji,...(g.channel!=='official'?EmojiUI.favorites:[])].map(item=>`<option value="${esc(item.name)}">${esc(item.name)}</option>`).join('')}</select><small>从表情库选择。语音模式仅发送语音，不搭配图片。</small></label>${groupMentionControl(g)}<div class="toolbar"><label class="checkline"><input id="manual-voice" type="checkbox">以语音发送</label>${button('发送到此会话','manual-send','send','',`data-id="${esc(g.id)}"`)}${button('让它主动聊一句','proactive','bolt','secondary',`data-id="${esc(g.id)}"`)}</div>`;}
 function personas(){
   const c=S.config;if(!c.personas.some(p=>p.id===S.personaId))S.personaId=c.personas[0]?.id;const index=c.personas.findIndex(p=>p.id===S.personaId),p=`personas.${index}`,persona=c.personas[index];
-  return `${heading('PERSONALITY LIBRARY','人设管理','为不同的群创造不同的陪伴。人设会用于群聊、对话预览和对外 API。',button('新建人设','add-persona','plus','')+starterButton('personas'))}<div class="editor-layout"><section class="panel entity-list">${c.personas.map(item=>`<button class="entity ${item.id===S.personaId?'active':''}" data-action="select-persona" data-id="${esc(item.id)}"><div class="entity-icon">${esc(item.name.charAt(0)||'✦')}</div><div class="entity-copy"><strong>${esc(item.name)}</strong><small>${item.id===c.defaultPersonaId?'默认人设':esc(item.description||item.id)}</small></div></button>`).join('')}${button('新建人设','add-persona','plus','ghost entity-add')}</section><section class="panel">${persona?`${panelHead('人设详情','修改后点击右上角保存设置。',`<div class="inline-actions">${button('复制','duplicate-persona','copy','ghost small')}${button('删除','delete-persona','trash','ghost small')}</div>`)}<div class="form-grid">${field('名字',`${p}.name`)}<div class="field"><span>人设 ID</span><input value="${esc(persona.id)}" readonly><small>对外 API 可通过此 ID 指定人设。</small></div>${field('一句话介绍',`${p}.description`,{wide:true,placeholder:'例如：温柔但有主见，偶尔说点冷笑话。'})}${field('人设提示词',`${p}.prompt`,{type:'textarea',wide:true,cls:'prompt',placeholder:'写下它的性格、说话方式、偏好，以及你希望它记住的约定。',hint:'写清楚语气、关系与回复长度，通常比堆叠规则更省 Token。'})}${field('注入方式',`${p}.injectionMode`,{options:[['legacy','沿用旧规则 · 人设约 1–2 倍'],['single','前置一次 · 人设 1 倍（省用量）'],['double','前后各一次 · 人设约 2 倍（加强提醒）'],['tail','仅后置人设 · 约 1 倍'],['reminder','前置＋末尾简短提醒 · 1 倍＋少量提醒']],wide:true,hint:'倍数仅指基础人设文本；聊天记录、记忆和回复不翻倍。前后注入在同一次请求内完成，不是调用两次模型。仅后置：完整人设放在历史后；简短提醒：末尾重申遵守前文，不重复全文。Gemini 会将 system 消息合并，不能保证人设位于历史后。旧规则：新上下文后使用前后两份。'})}<div class="field wide" id="persona-token-summary">${personaTokenSummary(persona)}</div><h3>可塑性记忆</h3>${variablePersona(persona.id)}${variablePersonality(persona.id)}${legacyPersonality()}${field('表达温度',`${p}.temperature`,{type:'number',min:0,max:2,step:.1,hint:'通常 0.6–1.0 比较自然。不同模型支持范围可能不同。'})}<div class="field"><span>默认人设</span><select data-bind="defaultPersonaId"><option value="">不使用人设</option>${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===c.defaultPersonaId?'selected':''}>${esc(item.name)}</option>`).join('')}</select><small>新群与未指定人设的 API 请求默认使用。</small></div></div>${notice('人设只用于生成聊天内容。模型只能使用已开放的固定聊天功能和只读梗库查询，不能运行命令或任意读写电脑文件。')}`:empty('还没有人设','新建一个人设，写下它的名字与性格。','persona')}</section></div>`;
+  return `${heading('PERSONALITY LIBRARY','人设管理','为不同的群创造不同的陪伴。人设会用于群聊、对话预览和对外 API。',button('新建人设','add-persona','plus','')+starterButton('personas'))}<div class="editor-layout"><section class="panel entity-list">${c.personas.map(item=>`<button class="entity ${item.id===S.personaId?'active':''}" data-action="select-persona" data-id="${esc(item.id)}"><div class="entity-icon">${esc(item.name.charAt(0)||'✦')}</div><div class="entity-copy"><strong>${esc(item.name)}</strong><small>${item.id===c.defaultPersonaId?'默认人设':esc(item.description||item.id)}</small></div></button>`).join('')}${button('新建人设','add-persona','plus','ghost entity-add')}</section><section class="panel">${persona?`${panelHead('人设详情','修改后点击右上角保存设置。',`<div class="inline-actions">${button('复制','duplicate-persona','copy','ghost small')}${button('删除','delete-persona','trash','ghost small')}</div>`)}<div class="form-grid">${field('名字',`${p}.name`)}<div class="field"><span>人设 ID</span><input value="${esc(persona.id)}" readonly><small>对外 API 可通过此 ID 指定人设。</small></div>${field('一句话介绍',`${p}.description`,{wide:true,placeholder:'例如：温柔但有主见，偶尔说点冷笑话。'})}${field('固定人设提示词',`${p}.prompt`,{type:'textarea',wide:true,cls:'prompt',placeholder:'写下它的性格、说话方式、偏好，以及你希望它记住的约定。',hint:'写清楚语气、关系与回复长度，通常比堆叠规则更省 Token。'})}${plasticMemoryPanel(persona.id)}${field('注入方式',`${p}.injectionMode`,{options:[['legacy','沿用旧规则 · 人设约 1–2 倍'],['single','前置一次 · 人设 1 倍（省用量）'],['double','前后各一次 · 人设约 2 倍（加强提醒）'],['tail','仅后置人设 · 约 1 倍'],['reminder','前置＋末尾简短提醒 · 1 倍＋少量提醒']],wide:true,hint:'倍数仅指基础人设文本；聊天记录、记忆和回复不翻倍。前后注入在同一次请求内完成，不是调用两次模型。仅后置：完整人设放在历史后；简短提醒：末尾重申遵守前文，不重复全文。Gemini 会将 system 消息合并，不能保证人设位于历史后。旧规则：新上下文后使用前后两份。'})}<div class="field wide" id="persona-token-summary">${personaTokenSummary(persona)}</div>${legacyPersonality()}${field('表达温度',`${p}.temperature`,{type:'number',min:0,max:2,step:.1,hint:'通常 0.6–1.0 比较自然。不同模型支持范围可能不同。'})}<div class="field"><span>默认人设</span><select data-bind="defaultPersonaId"><option value="">不使用人设</option>${c.personas.map(item=>`<option value="${esc(item.id)}" ${item.id===c.defaultPersonaId?'selected':''}>${esc(item.name)}</option>`).join('')}</select><small>新群与未指定人设的 API 请求默认使用。</small></div></div>${notice('人设只用于生成聊天内容。模型只能使用已开放的固定聊天功能和只读梗库查询，不能运行命令或任意读写电脑文件。')}`:empty('还没有人设','新建一个人设，写下它的名字与性格。','persona')}</section></div>`;
 }
 function providers(){
   const c=S.config;if(!c.providers.some(p=>p.id===S.providerId))S.providerId=c.providers[0]?.id;const index=c.providers.findIndex(p=>p.id===S.providerId),p=`providers.${index}`,provider=c.providers[index];
@@ -502,12 +740,31 @@ function apiSnippet(kind='powershell',withToken=false){
 function apiPage(){
   return `${heading('ONE SIMPLE LOCAL API','对外 API','通过一个简单的本机接口，使用这里的人设、模型与上下文设置生成内容。')}<div class="columns"><section class="panel">${panelHead('本机 API','仅供本机软件调用，监听 127.0.0.1。')}${toggle('开放本机生成接口','api.enabled','生成结果只通过 API 返回，不会发送到 QQ。')}<div class="divider"></div><label class="field"><span>请求地址 · POST</span><div class="token-row"><input value="${esc(S.status.apiUrl)}" readonly>${button('复制','copy-api-url','copy','secondary small')}</div></label><label class="field"><span>API 访问令牌</span><div class="token-row"><input id="api-token" type="password" value="${esc(S.config.api.token)}" readonly>${button('显示','toggle-api-token','eye','secondary small')}${button('复制','copy-api-token','copy','secondary small')}${button('重置','rotate-api','refresh','secondary small')}</div><small>请求头：Authorization: Bearer &lt;令牌&gt;。此令牌只能生成内容，不能管理软件。</small></label><div class="section-title section-gap"><h3>Windows PowerShell 调用示例</h3>${button('复制可运行示例','copy-api-powershell','copy','ghost small')}</div><pre class="code-block">${esc(apiSnippet())}</pre><div class="section-title section-gap"><h3>cURL（Bash / WSL）</h3>${button('复制示例','copy-api-curl','copy','ghost small')}</div><pre class="code-block">${esc(apiSnippet('curl'))}</pre><div class="section-gap">${notice('复制示例会带入当前 API 令牌。请只交给你信任的本机软件；重置后旧令牌立即失效。')}</div></section><section class="panel">${panelHead('只需一句消息')}<p class="field-help">最小请求体：</p><pre class="code-block">{"message": "你好"}</pre><div class="divider"></div><h3>可选参数</h3><div class="status-row"><span>personaId</span><span>指定人设 ID</span></div><div class="status-row"><span>providerId</span><span>指定模型接口 ID</span></div><div class="status-row"><span>sessionId</span><span>连续对话时复用会话 ID</span></div><div class="status-row"><span>search</span><span>true 时请求联网搜索</span></div><div class="divider"></div><h3>返回字段</h3><pre class="code-block">{\n  "text": "模型生成的内容",\n  "sessionId": "会话标识",\n  "usage": {\n    "inputTokens": 0,\n    "outputTokens": 0\n  },\n  "sources": []\n}</pre><p class="field-help">以上仅为响应结构示意。读取 text 即可得到回复；下次请求传入 sessionId 即可延续对话。会话与 QQ 群、预览相互隔离。</p><div class="divider"></div><h3>当前默认</h3><div class="status-row"><span>人设 ID</span><span>${esc(S.config.defaultPersonaId)}</span></div><div class="status-row"><span>接口 ID</span><span>${esc(S.config.defaultProviderId)}</span></div></section></div>`;
 }
+const DOWNLOAD_CHOICES=[['auto','自动切换线路'],['direct','GitHub 直连'],['ghfast','GHFast 镜像'],['ghproxy','GH-Proxy 镜像']];
+const currentDownloadSource=kind=>DOWNLOAD_CHOICES.some(([id])=>id===localStorage.getItem('download-source-'+kind))
+  ?localStorage.getItem('download-source-'+kind):'auto';
+function downloadPicker(kind){
+  const selected=currentDownloadSource(kind);
+  return '<label class="field download-picker"><span>下载线路</span><select data-download-source="'+kind+'">'+
+    DOWNLOAD_CHOICES.map(([id,name])=>'<option value="'+id+'" '+(id===selected?'selected':'')+'>'+name+'</option>').join('')+
+    '</select><small>下载慢或失败时可换一条线路。切换后从头下载，完成后校验文件。</small></label>';
+}
+document.addEventListener('change',async event=>{
+  const input=event.target,kind=input.dataset.downloadSource;
+  if(!kind)return;
+  localStorage.setItem('download-source-'+kind,input.value);
+  try{
+    if(kind==='qq')await window.qiliaoDesktop?.setQQSource(input.value);
+    else await window.qiliaoDesktop?.setUpdateSource(input.value);
+  }catch(error){toast(error.message,true);}
+});
+
 let appUpdate={phase:'idle'};
 function updatePanel(){
   if(!window.qiliaoDesktop?.checkUpdate)return '<p>请在 Unusual 桌面窗口中检查和下载更新。</p>';
   const u=appUpdate,busy=['checking','downloading'].includes(u.phase);
   const mib=n=>(n/1048576).toFixed(1)+' MB';
-  const text=u.phase==='idle'?'从项目的 GitHub 正式发布页检查 Windows 更新。':u.phase==='checking'?'正在检查 GitHub…':u.phase==='error'?('更新失败：'+u.error):u.phase==='downloading'?('正在下载 '+mib(u.received)+' / '+mib(u.total)):u.phase==='done'?('下载完成，校验通过：'+u.file):('GitHub 最新版 v'+u.latest+(u.available?' 可下载':'；当前已是此版本或更高'));
+  const text=u.phase==='idle'?'从项目的 GitHub 正式发布页检查 Windows 更新。':u.phase==='checking'?'正在检查 GitHub…':u.phase==='error'?('更新失败：'+u.error):u.phase==='downloading'?('正在下载 · '+(u.source||'正在连接')+' · '+mib(u.received)+' / '+mib(u.total)+(u.rate?' · '+mib(u.rate)+'/s':'')):u.phase==='done'?('下载完成，校验通过：'+u.file):('GitHub 最新版 v'+u.latest+(u.available?' 可下载':'；当前已是此版本或更高'));
   return '<p role="status" class="field-help">'+esc(text)+'</p><div class="toolbar">'
     +button('检查更新','app-update-check','refresh','secondary',busy?'disabled':'')
     +(u.available&&u.phase!=='done'?button('下载更新','app-update-download','download','secondary',busy?'disabled':''):'')
@@ -515,7 +772,7 @@ function updatePanel(){
     +'</div><p class="field-help">安装时会短暂离线。新版本沿用原目录的配置、群聊、人设、记录和连接凭据。</p>';
 }
 function updatesPage(){
-  return '<div class="page-heading"><h1>软件更新</h1></div><section class="panel"><div class="status-row"><span>当前版本</span><strong>v'+esc(S.status.version)+'</strong></div><div id="app-update-panel">'+updatePanel()+'</div></section>';
+  return '<div class="page-heading"><h1>软件更新</h1></div><section class="panel"><div class="status-row"><span>当前版本</span><strong>v'+esc(S.status.version)+'</strong></div>'+downloadPicker('update')+'<div id="app-update-panel">'+updatePanel()+'</div></section>';
 }
 function paintUpdate(){const panel=document.getElementById('app-update-panel');if(panel)panel.innerHTML=updatePanel();}
 async function runUpdate(download){
@@ -524,10 +781,100 @@ async function runUpdate(download){
   let active=true;
   async function poll(){try{const s=await desktop.updateStatus();if(active){appUpdate=s;paintUpdate();}}catch{}}
   const timer=download?setInterval(poll,700):null;
-  try{appUpdate=await (download?desktop.downloadUpdate():desktop.checkUpdate());}
+  try{if(download)await desktop.setUpdateSource(currentDownloadSource('update'));appUpdate=await (download?desktop.downloadUpdate():desktop.checkUpdate());}
   catch(e){appUpdate={phase:'error',error:e.message};}
   finally{active=false;clearInterval(timer);paintUpdate();}
 }
+function appearancePage(){
+  return heading('APPEARANCE','外观','选择一张本地图片作为 Unusual 的背景。')+
+    '<section class="panel appearance-panel">'+panelHead('背景图片')+
+    (appearance.url?'<div class="appearance-preview"><img src="'+esc(appearance.url)+'" alt="当前背景图片"></div>':
+      '<p class="field-help">当前使用默认背景。</p>')+
+    '<div class="toolbar">'+button(appearance.url?'更换背景图片':'选择背景图片','pick-background','upload','',appearanceBusy?'disabled':'')+
+    (appearance.url?button('恢复默认背景','clear-background','refresh','secondary',appearanceBusy?'disabled':''):'')+'</div>'+
+    '<input id="background-upload" type="file" accept="image/png,image/jpeg,image/webp" hidden>'+
+    '<p class="field-help">'+(appearanceBusy?'正在读取图片并取色…':'支持 PNG、JPG、WebP，最大 15 MB。背景保存在本机。')+'</p>'+
+    '<div class="field"><span>碎片配色</span><div class="appearance-swatches" aria-label="当前碎片配色">'+fragmentColors.map(color=>
+      '<span aria-hidden="true" style="--swatch:'+formatFragmentColor(color)+'"></span>').join('')+'</div>'+
+    '<small>'+ (appearance.palette.length?'颜色来自当前背景图片。':'颜色随深色或浅色主题切换。')+'</small></div></section>';
+}
+
+function rgbToHsl(red,green,blue){
+  const r=red/255,g=green/255,b=blue/255;
+  const high=Math.max(r,g,b),low=Math.min(r,g,b),spread=high-low;
+  const light=(high+low)/2;
+  if(!spread)return [0,0,Math.round(light*100)];
+  const hue=high===r?(g-b)/spread:high===g?(b-r)/spread+2:(r-g)/spread+4;
+  return [Math.round(hue*60+360)%360,Math.round(100*spread/(1-Math.abs(2*light-1))),Math.round(light*100)];
+}
+
+function extractBackgroundPalette(image){
+  const sample=document.createElement('canvas');
+  sample.width=36;
+  sample.height=24;
+  const context=sample.getContext('2d',{willReadFrequently:true});
+  context.drawImage(image,0,0,sample.width,sample.height);
+  const pixels=context.getImageData(0,0,sample.width,sample.height).data;
+  const buckets=new Map();
+  for(let i=0;i<pixels.length;i+=4){
+    if(pixels[i+3]<140)continue;
+    const [h,s,l]=rgbToHsl(pixels[i],pixels[i+1],pixels[i+2]);
+    const key=(s<16?'gray':String(Math.floor((h+15)%360/30)))+':'+Math.floor(l/25);
+    const group=buckets.get(key)||{r:0,g:0,b:0,count:0,weight:0};
+    group.r+=pixels[i];
+    group.g+=pixels[i+1];
+    group.b+=pixels[i+2];
+    group.count++;
+    group.weight+=1+s/100;
+    buckets.set(key,group);
+  }
+  return [...buckets.values()].sort((a,b)=>b.weight-a.weight).slice(0,6)
+    .map(({r,g,b,count})=>rgbToHsl(r/count,g/count,b/count));
+}
+
+function blobBase64(blob){
+  return new Promise((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+    reader.onerror=()=>reject(new Error('读取图片失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function saveBackgroundFile(file){
+  if(!file||appearanceBusy)return;
+  appearanceBusy=true;
+  if(S.page==='appearance')renderPage();
+  try{
+    if(file.size>15*1024*1024)throw Error('背景图片最多 15 MB');
+    const header=new Uint8Array(await file.slice(0,12).arrayBuffer());
+    const prefix=String.fromCharCode(...header);
+    const png=prefix.startsWith('\x89PNG\r\n\x1a\n');
+    const jpg=header[0]===255&&header[1]===216&&header[2]===255;
+    const webp=prefix.startsWith('RIFF')&&prefix.slice(8,12)==='WEBP';
+    if(!png&&!jpg&&!webp)throw Error('请选择 PNG、JPG 或 WebP 图片');
+    const bitmap=await createImageBitmap(file).catch(()=>{throw Error('这张图片无法读取，请换一张试试');});
+    const canvas=document.createElement('canvas');
+    try{
+      const scale=Math.min(1,1920/Math.max(bitmap.width,bitmap.height));
+      canvas.width=Math.max(1,Math.round(bitmap.width*scale));
+      canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+      canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+    }finally{bitmap.close();}
+    const palette=extractBackgroundPalette(canvas);
+    const encode=quality=>new Promise(resolve=>canvas.toBlob(resolve,'image/webp',quality));
+    let blob=await encode(.87);
+    if(blob?.size>2*1024*1024)blob=await encode(.7);
+    if(!blob||blob.type!=='image/webp'||blob.size>2*1024*1024)throw Error('图片压缩失败，请换一张试试');
+    const data=await blobBase64(blob);
+    applyAppearance(await request('/api/appearance',{method:'PUT',body:{data,palette}}));
+    toast('背景已更换，碎片配色已更新');
+  }finally{
+    appearanceBusy=false;
+    if(S.page==='appearance')renderPage();
+  }
+}
+
 function settings(){
   const c=S.config,usage=S.status.summary?.todayUsage||{},percent=Math.min(100,Math.round((usage.totalTokens||0)/c.budget.dailyTokenLimit*100));
   return `${heading('LOCAL & UNDER CONTROL','设置与用量','控制用量、记录保留和运行状态。修改配置后，点击右上角保存。')}<div class="settings-columns"><section class="panel">${panelHead('聊天与用量')}${field('机器人名称','bot.name')}${toggle('QQ 自动聊天总开关','bot.enabled','暂停后不自动回复或主动发言。预览与本机 API 仍可使用。')}<div class="divider"></div><h3>用量预设</h3><div class="toolbar">${button('节省','budget-economy','bolt','secondary')}${button('均衡','budget-balanced','chat','secondary')}</div><p class="field-help">预设只调整单次输入、输出和上下文长度，不改人设或群聊策略。</p><h3>今日模型用量</h3><div class="progress-track"><div class="progress-bar" style="width:${percent}%"></div></div><div class="mini-stat"><span>${number(usage.totalTokens)} / ${number(c.budget.dailyTokenLimit)} Token</span><span>${percent}%</span></div><div class="form-grid section-gap">${field('每日 Token 上限','budget.dailyTokenLimit',{type:'number',min:100,max:100000000,hint:'按北京时间每天重新计算。达到上限后暂停模型请求。'})}${field('单次输入上限','budget.maxInputTokens',{type:'number',min:256,max:128000,hint:'包含人设、消息与参考内容。'})}${field('单次输出上限','budget.maxOutputTokens',{type:'number',min:16,max:16000,hint:'日常群聊建议 150–400 Token。'})}${field('保留上下文消息数','budget.contextMessages',{type:'number',min:0,max:200,hint:'仅取近期消息；0 表示不带历史上下文。'})}${field('历史记录保留天数','budget.retentionDays',{type:'number',min:1,max:3650,hint:'过期记录定期清理；重要对话请先导出。'})}</div>${notice(`Token 用量优先采用服务商返回值，未返回或请求超时时采用保守估算。今日估算调用 ${number(usage.estimatedCalls)} 次。服务商账单为实际费用依据；搜索和 TTS 可能单独计费。`)}</section><section class="panel">${panelHead('本地工作空间','整个软件与运行数据放在同一文件夹内。')}<div class="path">${esc(S.status.root)}</div><div class="status-row"><span>搜索缓存命中 / 实际搜索</span><span>${number(S.status.engine?.searchCache?.hits)} / ${number(S.status.engine?.searchCache?.requests)}</span></div><div class="status-row"><span>聊天后台内存</span><span>${number(S.status.runtime?.memoryMB)} MB</span></div><div class="status-row"><span>软件版本</span><span>${esc(S.status.version)}</span></div><div class="status-row"><span>本地服务</span><span>${esc(location.origin)}</span></div><div class="status-row"><span>本次运行时长</span><span>${Math.floor((S.status.uptime||0)/3600)} 小时 ${Math.floor((S.status.uptime||0)%3600/60)} 分钟</span></div><div class="status-row"><span>表情包</span><span>data/emoji/</span></div><div class="status-row"><span>生成音频</span><span>data/audio/</span></div><div class="status-row"><span>导出的记录</span><span>data/exports/</span></div><div class="divider"></div><h3>聊天伙伴的能力边界</h3><ul class="permission-list"><li>${icon('check')}接收授权群消息，按策略生成和发送回复。</li><li>${icon('check')}使用配置好的模型、搜索与语音 HTTP 接口。</li><li>${icon('check')}在软件目录内保存配置、记录与媒体文件。</li><li>${icon('shield')}不提供终端、任意文件访问或电脑操作能力。</li></ul><div class="divider"></div>${button('退出Unusual','shutdown','power','danger')}<p class="field-help">停止后群聊与 API 都会离线。重新双击启动入口即可再次运行。</p></section></div>`;
@@ -607,8 +954,31 @@ function groupMentionControl(group) {
     '</div><small>最多 10 人，可单独 @，也可搭配文字或表情。语音发送请先清空 @。</small></div>';
 }
 
-function ask({title,description='',fields='',confirm='确定',danger=false,setup}){
-  return new Promise(resolve=>{const dialog=$('#dialog');dialog.innerHTML=`<form id="dialog-form"><h2>${esc(title)}</h2><p>${esc(description)}</p>${fields}<div class="dialog-actions"><button class="button secondary" type="button" data-dialog-cancel>取消</button><button class="button ${danger?'danger':''}" type="submit">${esc(confirm)}</button></div></form>`;const finish=value=>{dialog.close();dialog.oncancel=null;resolve(value);};dialog.oncancel=event=>{event.preventDefault();finish(null);};$('[data-dialog-cancel]',dialog).onclick=()=>finish(null);$('#dialog-form',dialog).onsubmit=event=>{event.preventDefault();finish(Object.fromEntries(new FormData(event.target)));};setup?.(dialog);dialog.showModal();});
+function ask({title,description='',fields='',confirm='确定',danger=false,setup,onSubmit}){
+  return new Promise(resolve=>{
+    const dialog=$('#dialog');
+    dialog.innerHTML='<form id="dialog-form"><h2>'+esc(title)+'</h2>'+(description?'<p>'+esc(description)+'</p>':'')+fields+
+      '<p class="dialog-error" role="alert" hidden></p><div class="dialog-actions"><button class="button secondary" type="button" data-dialog-cancel>取消</button>'+
+      '<button class="button '+(danger?'danger':'')+'" type="submit">'+esc(confirm)+'</button></div></form>';
+    let busy=false;
+    const finish=value=>{if(busy)return;dialog.close();dialog.oncancel=null;resolve(value);};
+    dialog.oncancel=event=>{event.preventDefault();finish(null);};
+    $('[data-dialog-cancel]',dialog).onclick=()=>finish(null);
+    $('#dialog-form',dialog).onsubmit=async event=>{
+      event.preventDefault();
+      if(busy)return;
+      const data=Object.fromEntries(new FormData(event.target));
+      if(!onSubmit){finish(data);return;}
+      busy=true;
+      const save=$('[type=submit]',event.target), error=$('.dialog-error',dialog);
+      save.disabled=true;error.hidden=true;
+      try{const result=await onSubmit(data);busy=false;finish(result);}
+      catch(reason){error.textContent=reason.message;error.hidden=false;}
+      finally{busy=false;save.disabled=false;}
+    };
+    setup?.(dialog);
+    dialog.showModal();
+  });
 }
 function dialogField(label,name,{value='',placeholder='',required=true,type='text'}={}){return `<label class="field"><span>${esc(label)}</span><input name="${name}" value="${esc(value)}" placeholder="${esc(placeholder)}" type="${type}" ${required?'required':''}></label>`;}
 function newGroup(groupId,name){
@@ -648,12 +1018,24 @@ async function sendPreview(){
 }
 async function uploadFiles(files){
   let uploaded=0;const failures=[];
-  for(const file of files){try{if(file.size>5*1024*1024)throw new Error('超过 5 MB');if(!/\.(png|jpe?g|gif|webp)$/i.test(file.name))throw new Error('不支持此格式');const data=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(',')[1]);reader.onerror=()=>reject(new Error('读取图片失败'));reader.readAsDataURL(file);});await request('/api/emoji',{method:'POST',body:{name:file.name,data,tags:[]}});uploaded++;}catch(error){failures.push(`${file.name}：${error.message}`);}}
+  for(const file of files){try{if(file.size>5*1024*1024)throw new Error('超过 5 MB');if(!/\.(png|jpe?g|gif|webp)$/i.test(file.name))throw new Error('不支持此格式');const data=await blobBase64(file);await request('/api/emoji',{method:'POST',body:{name:file.name,data,tags:[]}});uploaded++;}catch(error){failures.push(`${file.name}：${error.message}`);}}
   await loadEmoji();toast(`已上传 ${uploaded} 张表情${failures.length?`；${failures.join('；')}`:''}`,failures.length>0);await refreshStatus();
 }
 async function rotateToken(kind){const result=await ask({title:`重置${kind==='api'?' API':'事件上报'}令牌？`,description:'旧令牌会立即失效。请将新令牌更新到使用它的其他软件中。',confirm:'重置令牌',danger:true});if(!result)return;const response=await request('/api/token/rotate',{method:'POST',body:{kind}});if(kind==='api')S.config.api.token=response.token;else S.config.onebot.webhookToken=response.token;renderPage();toast('令牌已重置并保存');}
 
 const actions={
+  'pick-background':()=>$('#background-upload')?.click(),
+  'clear-background':async()=>{
+    if(appearanceBusy)return;
+    appearanceBusy=true;
+    try{
+      applyAppearance(await request('/api/appearance',{method:'DELETE',body:{}}));
+      toast('已恢复默认背景和配色');
+    }finally{
+      appearanceBusy=false;
+      if(S.page==='appearance')renderPage();
+    }
+  },
   'app-update-check':()=>runUpdate(false),
   'app-update-download':()=>runUpdate(true),
   'app-update-apply':async()=>{if(S.dirty)throw Error('请先保存设置再更新');if(await ask({title:'保留数据并重启更新？',description:'安装器将等待 Unusual 退出，在原目录更新程序，完成后自动打开。',confirm:'重启更新'}))await window.qiliaoDesktop.applyUpdate();},
@@ -678,16 +1060,8 @@ const actions={
 
   save:async()=>{if(await saveConfig()){await refreshStatus();}},
   navigate:async el=>navigate(el.dataset.target),
-  'select-group':async el=>{S.groupId=el.dataset.id;renderPage();await loadBudgetEstimate();},'select-persona':async el=>{S.personaId=el.dataset.id;renderPage();await loadLearning();await loadPersonality();},'select-provider':async el=>{S.providerId=el.dataset.id;renderPage();await loadProviderModels();},
-  'personality-save':savePersonality,'personality-refresh':async()=>{
-    const id=S.personaId;
-    if(PersonalityUI.drafts.has(id)){
-      const answer=await ask({title:'刷新可变人格',description:'刷新会放弃此处未保存的编辑，读取最新记忆。',confirm:'放弃编辑并刷新'});
-      if(!answer)return;
-      PersonalityUI.drafts.delete(id);
-    }
-    await loadPersonality();
-  },'learning-save':saveLearning,'learning-refresh':async()=>{if(LearningUI.drafts.has(S.personaId)){const answer=await ask({title:'刷新可变人设',description:'刷新会放弃此处未保存的编辑，读取最新学习结果。',confirm:'放弃编辑并刷新'});if(!answer)return;LearningUI.drafts.delete(S.personaId);}await loadLearning();},'learning-undo':async()=>{const state=LearningUI.values.get(S.personaId);const last=state?.history?.at(-1);if(!last)throw Error('暂无可恢复的上一版');LearningUI.drafts.set(S.personaId,{text:last.text,enabled:last.enabled,revision:state.revision});renderPage();toast('已载入上一版，点击保存可变人设后生效');},
+  'select-group':async el=>{S.groupId=el.dataset.id;renderPage();await loadBudgetEstimate();},'select-persona':async el=>{S.personaId=el.dataset.id;renderPage();await loadPlasticMemory();},'select-provider':async el=>{S.providerId=el.dataset.id;renderPage();await loadProviderModels();},
+  'plastic-memory-edit':editPlasticMemory,
   'message-trace':async el=>{const id=el.dataset.id,data=await request('/api/messages/trace?id='+encodeURIComponent(id));await ask({title:'消息处理过程',description:'只记录新版启用后的消息。合并消息会关联主请求；可刷新查看最新结果。',fields:button('刷新处理过程','trace-refresh','refresh','secondary','data-id="'+id+'"')+'<div id="trace-details">'+traceDetails(data)+'</div>',confirm:'关闭'});},
   'trace-refresh':async el=>{const data=await request('/api/messages/trace?id='+encodeURIComponent(el.dataset.id));const box=$('#trace-details');if(box)box.innerHTML=traceDetails(data);},
   'backups-refresh':loadBackups,'backup-create':async()=>{if(!await saveConfig({quiet:true}))return;toast('正在备份配置、数据库和媒体，请稍候…');await request('/api/backups',{method:'POST',body:{}});await loadBackups();toast('备份已保存到软件目录 backups/data');},'backup-verify':async el=>{await request('/api/backups/verify',{method:'POST',body:{id:el.dataset.id}});toast('文件校验和数据库完整性检查通过');},'backup-restore':async el=>{const answer=await ask({title:'安排恢复备份',description:'下次启动时替换当前配置、聊天记录、记忆和媒体；届时会先自动备份当前数据。恢复后自动聊天暂停，需要你检查后开启。QQ 登录缓存不恢复。',confirm:'确认下次启动恢复'});if(!answer)return;await request('/api/backups/restore',{method:'POST',body:{id:el.dataset.id,confirm:'RESTORE'}});await loadBackups();toast('已安排恢复，请用退出按钮关闭，再双击 Unusual 启动');},'backup-cancel':async()=>{await request('/api/backups/restore',{method:'DELETE',body:{}});await loadBackups();},
@@ -774,11 +1148,13 @@ const actions={
 };
 
 document.addEventListener('click',async event=>{
+  if(sidebarDrag&&event.target.closest('.sidebar [data-sidebar-page]'))return;
+  playNavFragments(event);
   const pageButton=event.target.closest('[data-page]');if(pageButton){await navigate(pageButton.dataset.page);return;}
   const el=event.target.closest('[data-action]');if(!el||el.disabled)return;const action=actions[el.dataset.action];if(!action)return;
   const original=el.innerHTML;const shouldBusy=!['select-group','select-persona','select-provider','navigate','toggle-api-token','emoji-upload','duplicate-persona'].includes(el.dataset.action);
   if(shouldBusy){el.disabled=true;el.setAttribute('aria-busy','true');}
-  try{await action(el);}catch(error){toast(error.message||'操作失败，请查看运行日志。',true);}finally{if(el.isConnected&&shouldBusy){el.disabled=false;el.removeAttribute('aria-busy');if(el.dataset.action==='save')renderSaveState();}void original;}
+  try{await action(el);}catch(error){toast(error.message||'操作失败，请查看运行日志。',true);}finally{if(el.isConnected&&shouldBusy){el.disabled=false;el.removeAttribute('aria-busy');if(el.dataset.action==='save')renderSaveState();if(el.dataset.action==='moments-delete-profile')el.disabled=!el.form.elements.profile.value;}void original;}
 });
 document.addEventListener('input',event=>{
   const el=event.target;
@@ -811,7 +1187,6 @@ document.addEventListener('change',async event=>{
   if(el.dataset.bind?.endsWith('.quoteReply'))showRangePanel('#quote-range-panel',el.checked);
   if(el.dataset.bind?.endsWith('.turnCheckEnabled'))showRangePanel('#turn-check-options',el.checked);
   if(el.dataset.bind?.endsWith('.turnCheckEnabled'))$('#turn-check-warning').hidden=!el.checked;
-  if(el.id==='variable-persona-enabled')learningDraft();
   if(el.id==='context-session'){ContextUI.id=el.value;await loadContexts();}
   if(el.dataset.crossTarget){const path=el.dataset.configPath+'.'+el.dataset.crossTarget;const values=new Set(get(path)||[]);el.checked?values.add(el.dataset.targetId):values.delete(el.dataset.targetId);set(path,[...values]);}
   if(el.id==='breeze-language'){BreezeUI.language=el.value;BreezeUI.page=1;updateVoiceResults();}
@@ -826,6 +1201,7 @@ document.addEventListener('change',async event=>{
   if(el.dataset.messageId){const messageId=Number(el.dataset.messageId);if(el.checked)S.selectedMessages.add(messageId);else S.selectedMessages.delete(messageId);$('#history-results').innerHTML=historyRows();}
   if(el.id==='history-select-all'){S.messages.forEach(m=>el.checked?S.selectedMessages.add(m.id):S.selectedMessages.delete(m.id));$('#history-results').innerHTML=historyRows();}
   if(el.id==='log-level'){S.logLevel=el.value;$('#logs-list').innerHTML=logRows();}
+  if(el.id==='background-upload'){try{await saveBackgroundFile(el.files[0]);}catch(error){toast(error.message,true);}return;}
   if(el.id==='emoji-files'){try{await uploadFiles([...el.files]);}catch(error){toast(error.message,true);}el.value='';}
 });
 document.addEventListener('keydown',event=>{
@@ -835,7 +1211,7 @@ document.addEventListener('keydown',event=>{
 document.addEventListener('dragover',event=>{const zone=event.target.closest('#emoji-drop');if(zone){event.preventDefault();zone.classList.add('dragover');}});
 document.addEventListener('dragleave',event=>{const zone=event.target.closest('#emoji-drop');if(zone&&!zone.contains(event.relatedTarget))zone.classList.remove('dragover');});
 document.addEventListener('drop',async event=>{const zone=event.target.closest('#emoji-drop');if(!zone)return;event.preventDefault();zone.classList.remove('dragover');try{await uploadFiles([...event.dataTransfer.files]);}catch(error){toast(error.message,true);}});
-window.addEventListener('beforeunload',event=>{if(S.dirty||EmojiUI.drafts.size||MemeUI.draft||LearningUI.drafts.size||PersonalityUI.drafts.size){event.preventDefault();event.returnValue='';}});
+window.addEventListener('beforeunload',event=>{if(S.dirty||EmojiUI.drafts.size||MemeUI.draft){event.preventDefault();event.returnValue='';}});
 
 
 function applyBudget(input,output,count){Object.assign(S.config.budget,{maxInputTokens:input,maxOutputTokens:output,contextMessages:count});markDirty();renderPage();toast('已应用预设，请保存设置。');}
@@ -846,7 +1222,7 @@ function qqCardContent(){
   const title=panelHead('2 · 连接 QQ','个人 QQ 扫码登录。官方机器人在设置中连接。',badge(q.isLogin?'QQ 已登录':S.status.bridge?.connected?'桥接已连接':running?'等待扫码':'尚未连接',q.isLogin?'':'gray'));
   const pending=importingNapCat||d.component?.progress;
   const disabled=pending?'disabled':'';
-  const drop='<div class="dropzone" id="napcat-drop">'+icon('upload')+'<div class="grow"><h3>'+esc(pending?(d.component?.progress||'正在导入组件…'):'导入 nap.zip')+'</h3><p>可直接启用自带组件，也可将 app/resources/nap.zip 拖到这里。选择完整的离线 ZIP 可直接扫码；自带基础包首次启用需下载运行文件。</p></div>'+(d.bundledQQ?button('启用自带组件','nap-bundled','plus','',disabled):'')+button('选择 ZIP','napcat-pick','upload','secondary',disabled)+'<input id="napcat-file" type="file" accept=".zip" hidden></div>';
+  const drop='<div class="dropzone" id="napcat-drop">'+icon('upload')+'<div class="grow"><h3 id="qq-download-progress" role="status">'+esc(pending?(d.component?.progress||'正在导入组件…'):'导入 nap.zip')+'</h3><p>可直接启用自带组件，也可将 app/resources/nap.zip 拖到这里。选择完整的离线 ZIP 可直接扫码；自带基础包首次启用需下载运行文件。</p></div>'+(d.bundledQQ?button('启用自带组件','nap-bundled','plus','',disabled):'')+button('选择 ZIP','napcat-pick','upload','secondary',disabled)+'<input id="napcat-file" type="file" accept=".zip" hidden></div>';
   const qr=q.hasQr&&running&&!q.isLogin?'<img width="204" height="204" src="/api/qq/qrcode?v='+encodeURIComponent(q.qrVersion)+'" alt="使用手机 QQ 扫码登录">':'<div class="qr-placeholder">'+icon(q.isLogin?'check':'users')+'<strong>'+(q.isLogin?'QQ 已连接':running?'正在准备二维码…':'组件已安装')+'</strong></div>';
   const login='<div class="qq-layout"><div class="qr-box">'+qr+'</div><div><h3>'+esc(q.isLogin?(q.info?.nickname||'已登录'):q.scanned?'请在手机上确认':'打开手机 QQ 扫一扫')+'</h3>'+((q.error&&running)?notice(q.error,'warning'):'')+(d.qqError?notice(d.qqError,'error'):'')+'</div></div><div class="toolbar">'+button('连接 QQ','qq-start','power','',running?'disabled':'')+button('刷新二维码','qq-refresh','refresh','secondary',!running||q.isLogin?'disabled':'')+button('选择聊天的群','qq-groups','users','secondary',!q.isLogin?'disabled':'')+button('断开（保留登录）','qq-stop','power','ghost',!running?'disabled':'')+button('解绑','qq-unbind','trash','ghost')+'</div>'+qqAccountControls(true);
   const external='<div class="form-grid">'+field('OneBot HTTP 地址','onebot.baseUrl')+field('HTTP 访问令牌','onebot.accessToken',{type:'password'})+
@@ -854,7 +1230,7 @@ function qqCardContent(){
     '<p class="field-help">在桥接的 HTTP 客户端中设置 http://127.0.0.1:3210/onebot/events，消息格式选 array，填写相同的上报令牌。登录和启停在桥接软件中操作。</p>'+
     '<div class="toolbar">'+button('保存并测试连接','test-bridge','check','secondary')+
     button('选择聊天的群','import-groups','users','secondary')+'</div>';
-  return title+(window.qiliaoDesktop?.importNapCat?(installed?login:drop):'')+'<details class="advanced section-gap"><summary>已有 OneBot 桥接 · 手动设置</summary>'+external+'</details>';
+  return title+(window.qiliaoDesktop?.importNapCat?(installed?login:drop+downloadPicker('qq')):'')+'<details class="advanced section-gap"><summary>已有 OneBot 桥接 · 手动设置</summary>'+external+'</details>';
 }
 async function importNapCatFile(file,bundled=false){
   if((!file&&!bundled)||importingNapCat)return;
@@ -863,6 +1239,7 @@ async function importNapCatFile(file,bundled=false){
   importingNapCat=true;
   try{
     if($('#qq-card'))$('#qq-card').innerHTML=qqCardContent();
+    await window.qiliaoDesktop.setQQSource(currentDownloadSource('qq'));
     await (bundled?window.qiliaoDesktop.importBundledQQ():window.qiliaoDesktop.importNapCat(file));
     if(!S.dirty)S.config=await request('/api/config');
     toast('组件已启用，请用手机 QQ 扫码');
@@ -896,15 +1273,19 @@ if(q.isLogin&&String(q.info?.uin||'')!==oldAccount&&!S.dirty){
     if(S.page==='groups'&&!$('#dialog').open)renderPage();
   }
 }
-if(changed&&$('#qq-card'))$('#qq-card').innerHTML=qqCardContent();if(q.isLogin&&(!S.status.bridge?.connected||S.status.bridge?.stale)){await request('/api/bridge/test',{method:'POST',body:{}});await refreshStatus();}if(changed&&S.page==='setup'&&!S.dirty&&!$('#dialog').open)renderPage();}catch(e){if(S.page==='setup'||S.page==='groups')toast(e.message,true);}finally{S.qqBusy=false;}}
+if(changed&&$('#qq-card')){
+  const progress=$('#qq-download-progress');
+  if(importingNapCat&&progress)progress.textContent=d?.component?.progress||'正在导入组件…';
+  else $('#qq-card').innerHTML=qqCardContent();
+}if(q.isLogin&&(!S.status.bridge?.connected||S.status.bridge?.stale)){await request('/api/bridge/test',{method:'POST',body:{}});await refreshStatus();}if(changed&&S.page==='setup'&&!importingNapCat&&!S.dirty&&!$('#dialog').open)renderPage();}catch(e){if(S.page==='setup'||S.page==='groups')toast(e.message,true);}finally{S.qqBusy=false;}}
 async function chooseGroups(){if(!await saveConfig({quiet:true}))return;const r=await request('/api/bridge/test',{method:'POST',body:{}});const groups=(r.groups||[]).filter(g=>/^[1-9]\d{0,19}$/.test(String(g.group_id))&&!S.config.groups.some(saved=>saved.id===String(g.group_id)&&saved.accountUin&&saved.accountUin!==String(r.info?.user_id)));if(!groups.length)throw new Error('QQ 没有返回群列表，请确认账号已加入群。');const selected=await ask({title:'选择允许自动聊天的群',description:'勾选后点击启用。未选择的群不会新增到配置；已配置的其他群保持原状态。',fields:'<div class="group-picker">'+groups.map(g=>'<label class="checkline"><input type="checkbox" name="g_'+esc(g.group_id)+'"><span>'+esc(g.group_name)+'<small class="muted"> · '+esc(g.group_id)+'</small></span></label>').join('')+'</div>',confirm:'启用选中群自动聊天'});if(!selected)return;const ids=Object.keys(selected).filter(k=>k.startsWith('g_')).map(k=>k.slice(2));if(!ids.length)throw new Error('还没有选择群。');const current=await request('/api/config');S.config=current;for(const gid of ids){let group=S.config.groups.find(g=>g.id===gid);if(!group){const remote=groups.find(g=>String(g.group_id)===gid);group=newGroup(gid,remote.group_name);S.config.groups.push(group);}group.enabled=true;}S.config.bot.enabled=true;if(r.info?.user_id)S.config.bot.selfId=String(r.info.user_id);markDirty();if(await saveConfig()){await refreshStatus();renderPage();toast('已启用选中的群，可到 QQ 群设置调整回复策略。');}}
 let pollTimer,pollBusy=false,lastStatusPoll=0;
 function startUIPolling(){clearInterval(pollTimer);if(!document.hidden)pollTimer=setInterval(()=>pollUI().catch(()=>{}),6000);}
 document.addEventListener('visibilitychange',()=>{startUIPolling();if(!document.hidden&&S.config)pollUI().catch(()=>{});});
-async function pollUI(){if(document.hidden||pollBusy)return;pollBusy=true;try{if(['setup','groups'].includes(S.page))await refreshQQ();if(S.page==='official')await refreshOfficial();if(Date.now()-lastStatusPoll>=12000){const before=JSON.stringify(S.status);await refreshStatus();lastStatusPoll=Date.now();if(S.page==='overview'&&before!==JSON.stringify(S.status)&&!S.dirty&&!S.saving&&!$('#dialog').open)renderPage();}}finally{pollBusy=false;}}
+async function pollUI(){if(document.hidden||pollBusy)return;pollBusy=true;try{if(['setup','groups'].includes(S.page))await refreshQQ();if(S.page==='official')await refreshOfficial();if(Date.now()-lastStatusPoll>=12000){const before=JSON.stringify(S.status);await refreshStatus();lastStatusPoll=Date.now();if(S.page==='personas'&&!$('#dialog').open)await loadPlasticMemory();if(S.page==='overview'&&before!==JSON.stringify(S.status)&&!S.dirty&&!S.saving&&!$('#dialog').open)renderPage();}}finally{pollBusy=false;}}
 
 async function boot(){
-  try{const params=new URLSearchParams(location.hash.replace(/^#/,'')),key=params.get('key');if(location.hash)window.history.replaceState(null,'',location.pathname+location.search);if(key)await request('/api/session',{method:'POST',body:{token:key}});const results=await Promise.all([request('/api/config'),request('/api/status')]);[S.config,S.status]=results;if(!S.status.setup.providerReady||!S.status.setup.groupsReady)S.page='setup';shell();await refreshQQ();startUIPolling();void promptStarterOffers();}catch(error){$('#app').innerHTML=`<div class="boot"><div class="panel"><div class="brand-mark">✦</div><h1>${error.status===401?'从启动入口见面吧。':'暂时没有连接上Unusual。'}</h1><p>${esc(error.message)}</p><p>请回到软件文件夹，双击启动入口。软件会自动打开具有本地管理权限的窗口。</p><button class="button" id="retry-boot">重新连接</button></div></div>`;$('#retry-boot').onclick=boot;}
+  try{const params=new URLSearchParams(location.hash.replace(/^#/,'')),key=params.get('key');if(location.hash)window.history.replaceState(null,'',location.pathname+location.search);if(key)await request('/api/session',{method:'POST',body:{token:key}});const results=await Promise.all([request('/api/config'),request('/api/status'),request('/api/appearance').catch(()=>null)]);[S.config,S.status]=results;applyAppearance(results[2]);if(!S.status.setup.providerReady||!S.status.setup.groupsReady)S.page='setup';shell();await refreshQQ();startUIPolling();void promptStarterOffers();}catch(error){$('#app').innerHTML=`<div class="boot"><div class="panel"><div class="brand-mark">✦</div><h1>${error.status===401?'从启动入口见面吧。':'暂时没有连接上Unusual。'}</h1><p>${esc(error.message)}</p><p>请回到软件文件夹，双击启动入口。软件会自动打开具有本地管理权限的窗口。</p><button class="button" id="retry-boot">重新连接</button></div></div>`;$('#retry-boot').onclick=boot;}
 }
 boot();
 
@@ -925,32 +1306,11 @@ async function changeOfficialConnection(enabled){
 }
 async function refreshOfficial(){S.official=await request('/api/official/status');if($('#official-state'))$('#official-state').innerHTML=officialState();}
 
-const LearningUI={values:new Map(),drafts:new Map()};
-
-function variablePersona(id) {
-  const state=LearningUI.values.get(id), draft=LearningUI.drafts.get(id), value=draft||state;
-  const notes=sourceParagraphs(value?.text,state?.sources,state?.text);
-  return '<section class="field wide plastic-section" id="variable-persona"><span>可变人设</span>'+
-    '<details class="memory-editor" open><summary>手动编辑人设</summary>'+
-    '<div class="memory-document">'+
-    '<label class="field"><textarea id="variable-persona-text" aria-label="可变人设正文" rows="7" maxlength="2000" placeholder="在此编辑聊天中学到的表达方式、梗和说话习惯…">'+esc(value?.text||'')+'</textarea></label>'+
-    notes+'</div></details>'+
-    '<label class="checkline"><input id="variable-persona-enabled" type="checkbox" '+(value?.enabled!==false?'checked':'')+'>允许模型自动学习和修改</label>'+
-    '<small>表达习惯由使用此人设的会话共享。最多 2000 字。关闭学习后仍会使用已保存的内容。</small>'+
-    '<small>'+(state?'版本 '+state.revision+' · '+(state.updatedAt?esc(time(state.updatedAt)):'尚未学习'):'点击刷新读取，或先保存新建人设')+'</small>'+
-    '<div class="toolbar">'+button('保存可变人设','learning-save','save','secondary')+button('刷新','learning-refresh','refresh','ghost')+button('恢复上一版','learning-undo','refresh','ghost')+'</div></section>';
-}
-async function loadLearning(){const id=S.personaId;if(!S.config.personas.some(p=>p.id===id))return;LearningUI.values.set(id,await request('/api/persona-learning?id='+encodeURIComponent(id)));if(S.page==='personas')renderPage();}
-function learningDraft(){const id=S.personaId,old=LearningUI.drafts.get(id)||LearningUI.values.get(id);if(!old)return;LearningUI.drafts.set(id,{text:$('#variable-persona-text').value,enabled:$('#variable-persona-enabled').checked,revision:old.revision});}
-async function saveLearning(){const id=S.personaId;learningDraft();const draft=LearningUI.drafts.get(id);if(!draft)throw Error('请先保存人设，再刷新可变人设');try{const value=await request('/api/persona-learning',{method:'PUT',body:{id,...draft}});LearningUI.values.set(id,value);LearningUI.drafts.delete(id);renderPage();toast('可变人设已保存，所有使用此人设的会话下次请求生效');}catch(e){await loadLearning();throw e;}}
-
-document.addEventListener('input',e=>{if(e.target.id==='variable-persona-text')learningDraft();});
-
 let BackupUI={items:[],pending:null,last:null};
 async function loadBackups(){BackupUI=await request('/api/backups');if(S.page==='backups')renderPage();}
 function backupPage(){return heading('LOCAL DATA BACKUP','备份与恢复','保存配置、聊天数据库、人设记忆、收藏、表情和生成音频。备份包含密钥，仅留在本机，不用于公开分享。',button('创建完整数据备份','backup-create','plus','')+button('刷新','backups-refresh','refresh','secondary'))+'<section class="panel">'+(BackupUI.pending?notice('已安排恢复：'+BackupUI.pending.id+'。请退出并重新启动；可在重启前取消。')+button('取消恢复计划','backup-cancel','close','secondary'):'')+(BackupUI.last?'<p>'+esc(BackupUI.last.detail)+'</p>':'')+'<p class="field-help">QQ 登录缓存、程序运行环境和代码不在此备份内。代码由 Git 单独管理。备份位于 backups/data；同盘备份不能抵御硬盘损坏，可自行另存到外置硬盘。备份最多 2 GB，不会自动删除旧备份。</p>'+BackupUI.items.map(item=>'<article class="panel section-gap"><strong>'+esc(time(item.createdAt))+'</strong><p>'+esc(item.version)+' · '+number(item.files)+' 个文件 · '+(item.bytes/1048576).toFixed(1)+' MB · '+esc(item.reason==='before-restore'?'恢复前自动备份':'手动备份')+'</p><small>'+esc(item.id)+'</small><div class="toolbar">'+button('校验','backup-verify','check','secondary','data-id="'+item.id+'"')+button('恢复','backup-restore','refresh','secondary','data-id="'+item.id+'"')+'</div></article>').join('')+'</section>';}
 
-function traceDetails(data){const names={voice_tone:'实际语气与来源',meme_lookup:'梗库预查结果',meme_tool:'模型自主查梗',meme_skipped:'梗库预算不足',received:'收到消息',skipped:'未触发回复',queued:'等待处理',merged:'已合并',cancelled:'已取消',processing:'开始处理',model_request:'请求模型',model_result:'模型完成',image_failed:'图片下载失败',image_skipped:'未携带图片',voice_request:'合成语音',voice_ready:'语音就绪',voice_fallback:'语音失败转文字',qq_sending:'发送 QQ',sent:'发送成功',failed:'处理失败'};const rows=items=>items.map(x=>'<article class="panel section-gap"><strong>'+esc(names[x.stage]||x.stage)+'</strong><small> · '+esc(time(x.createdAt))+'</small><p>'+esc(replyReasons[x.detail]||x.detail)+'</p></article>').join('');return (data.elapsedMs!==null?'<p>已记录过程跨度：'+(data.elapsedMs/1000).toFixed(1)+' 秒（包含排队等待）</p>':'')+(data.items.length?rows(data.items):'<p>没有保留这条消息的处理过程。</p>')+(data.related||[]).map(x=>'<h3>关联主请求 · '+esc(x.messageId)+'</h3>'+rows(x.items)).join('');}
+function traceDetails(data){const names={memory_review:'模型审核记忆',voice_tone:'实际语气与来源',meme_lookup:'梗库预查结果',meme_tool:'模型自主查梗',meme_skipped:'梗库预算不足',received:'收到消息',skipped:'未触发回复',queued:'等待处理',merged:'已合并',cancelled:'已取消',processing:'开始处理',model_request:'请求模型',model_result:'模型完成',image_failed:'图片下载失败',image_skipped:'未携带图片',voice_request:'合成语音',voice_ready:'语音就绪',voice_fallback:'语音失败转文字',qq_sending:'发送 QQ',sent:'发送成功',failed:'处理失败'};const rows=items=>items.map(x=>'<article class="panel section-gap"><strong>'+esc(names[x.stage]||x.stage)+'</strong><small> · '+esc(time(x.createdAt))+'</small><p>'+esc(replyReasons[x.detail]||x.detail)+'</p></article>').join('');return (data.elapsedMs!==null?'<p>已记录过程跨度：'+(data.elapsedMs/1000).toFixed(1)+' 秒（包含排队等待）</p>':'')+(data.items.length?rows(data.items):'<p>没有保留这条消息的处理过程。</p>')+(data.related||[]).map(x=>'<h3>关联主请求 · '+esc(x.messageId)+'</h3>'+rows(x.items)).join('');}
 
 // These views use local data only. Avoid a polling query while the page is hidden.
 let ActivityUI={days:7,data:null,request:0};
@@ -1003,65 +1363,82 @@ document.addEventListener('keydown',event=>{if(event.target.id==='meme-query'&&e
 
 function proactiveMemeStatus(id){const item=S.status.engine?.groups?.find(g=>g.id===id)?.lastProactiveMeme;return item?'最近成功发送的随机梗：'+item.title+' · '+time(item.at):'还没有成功发送的随机梗话题。';}
 
-const PersonalityUI={values:new Map(),drafts:new Map()};
-
-function memberMemorySections(entries) {
-  const members=new Map();
-  for(const entry of entries){
-    const key=JSON.stringify([entry.subject,entry.origin]);
-    if(!members.has(key))members.set(key,[]);
-    members.get(key).push(entry);
+const PlasticUI=new Map();
+async function loadPlasticMemory(id=S.personaId){
+  if(!id||!S.config.personas.some(persona=>persona.id===id))return;
+  try{
+    const value=await request('/api/plastic-memory?id='+encodeURIComponent(id));
+    const cached=PlasticUI.get(id);
+    if(cached?.style.revision===value.style.revision&&cached?.personality.revision===value.personality.revision)return;
+    PlasticUI.set(id,value);
+  }catch(error){
+    if(error.status!==404)throw error;
   }
-  return [...members.values()].map(rows=>{
-    const {subject,origin}=rows[0];
-    const name=rows.find(row=>row.source?.senderName)?.source.senderName;
-    const scope=rows.find(row=>row.source?.scopeName)?.source.scopeName || groupName(origin);
-    const body=rows.map((row,index)=>
-      '<textarea class="memory-paragraph" rows="1" maxlength="180" data-personality-entry="'+esc(row.id)+'" aria-label="编辑 '+esc(name||subject)+' 的第 '+(index+1)+' 段记忆">'+esc(row.text)+'</textarea>'
-    ).join('');
-    const sources=renderMemorySources(rows.map((row,index)=>({position:index+1,source:row.source,at:row.at})));
-    return '<section class="memory-member"><div class="memory-member-label"><strong>'+esc(name||'成员')+
-      '</strong><small>QQ '+esc(subject)+(scope?' · '+esc(scope):'')+'</small></div>'+body+sources+'</section>';
-  }).join('');
+  if(S.page==='personas'&&S.personaId===id){
+    const panel=$('#plastic-memory');
+    if(panel)panel.outerHTML=plasticMemoryPanel(id);
+  }
 }
-function variablePersonality(id) {
-  const value=PersonalityUI.drafts.get(id)||PersonalityUI.values.get(id);
-  const notes=sourceParagraphs(value?.text,value?.notesSources,PersonalityUI.values.get(id)?.text);
-  return '<section class="field wide plastic-section" id="variable-personality"><span>可变人格</span>'+
-    '<details class="memory-editor" open><summary>手动编辑人格</summary><div class="memory-document">'+
-    '<label class="field"><span>通用内容</span><textarea id="personality-text" rows="4" maxlength="6000" placeholder="共同经历与约定，适用于使用此人设的会话">'+esc(value?.text||'')+'</textarea></label>'+notes+
-    memberMemorySections(value?.entries||[])+'</div></details>'+
-    '<label class="checkline"><input id="personality-enabled" type="checkbox" '+(value?.enabled!==false?'checked':'')+'>自动保存明确的个人信息和称呼</label>'+
-    '<small>私聊记忆仅在原私聊或授权共享群使用。清空某段成员记忆并保存即可删除。</small>'+
-    '<div class="toolbar">'+button('保存可变人格','personality-save','save','secondary')+button('刷新','personality-refresh','refresh','ghost')+'</div></section>';
-}
-async function loadPersonality(){const id=S.personaId;if(!id)return;PersonalityUI.values.set(id,await request('/api/persona-personality?id='+encodeURIComponent(id)));if(S.page==='personas')renderPage();}
 
-function personalityDraft() {
-  const id=S.personaId, value=PersonalityUI.drafts.get(id)||PersonalityUI.values.get(id);
-  const text=$('#personality-text');
-  if(!value||!text)return;
-  const edits=new Map($$('[data-personality-entry]').map(field=>[field.dataset.personalityEntry,field.value]));
-  PersonalityUI.drafts.set(id,{
-    ...value,text:text.value,enabled:$('#personality-enabled').checked,
-    entries:value.entries.map(entry=>({...entry,text:edits.get(entry.id)??entry.text}))
-  });
+function memoryParagraphs(text,sources){
+  const lines=String(text||'').split('\n').filter(line=>line.trim());
+  return lines.map(line=>'<div class="memory-paragraph-read"><p>'+esc(line)+'</p>'+
+    (sources?.[line]?memorySourceDetails(sources[line]):'')+'</div>').join('');
 }
-async function savePersonality() {
-  personalityDraft();
-  const id=S.personaId, draft=PersonalityUI.drafts.get(id);
-  if(!draft)throw Error('请先读取人设');
-  const {text,enabled,revision}=draft;
-  const entries=draft.entries.filter(entry=>entry.text.trim()).map(({id,subject,origin,text})=>({id,subject,origin,text}));
-  const result=await request('/api/persona-personality',{method:'PUT',body:{id,text,enabled,revision,entries}});
-  PersonalityUI.values.set(id,result);
-  const newer=PersonalityUI.drafts.get(id);
-  if(newer===draft)PersonalityUI.drafts.delete(id);
-  else if(newer)PersonalityUI.drafts.set(id,{...newer,revision:result.revision});
-  if(S.page==='personas')renderPage();
-  toast('可变人格已保存，下次请求使用最新内容');
+
+function memorySourceDetails(source,at){
+  return '<details class="memory-source"><summary>查看来源</summary>'+renderMemorySources([{position:1,source,at}])+'</details>';
 }
-document.addEventListener('input',e=>{if(e.target.id==='personality-text'||e.target.id==='personality-enabled'||e.target.dataset.personalityEntry)personalityDraft();});
+
+function memoryMemberLine(entry,index,editable=false){
+  const person=entry.source?.senderName||'群友';
+  const scope=entry.source?.scopeName||groupName(entry.origin);
+  const body=editable?'<textarea name="member-'+index+'" aria-label="编辑 '+esc(person)+' 的记忆" rows="2" maxlength="180">'+esc(entry.text)+'</textarea>'
+    :'<p>'+esc(entry.text)+'</p>';
+  return '<div class="memory-paragraph-read"><small>'+esc(person+' · QQ '+entry.subject+(scope?' · '+scope:''))+'</small>'+body+
+    memorySourceDetails(entry.source,entry.at)+'</div>';
+}
+
+function plasticMemoryPanel(id){
+  const value=PlasticUI.get(id);
+  const style=value?.style, personality=value?.personality;
+  const styleText=memoryParagraphs(style?.text,style?.sources);
+  const factText=memoryParagraphs(personality?.text,personality?.notesSources)+(personality?.entries||[]).map((entry,i)=>memoryMemberLine(entry,i)).join('');
+  return '<section id="plastic-memory" class="field wide plastic-section"><h3>可塑性记忆</h3>'+
+    '<div class="plastic-memory-block"><h4>可变人设</h4>'+(styleText||'<p class="muted">还没有表达习惯</p>')+'</div>'+
+    '<div class="plastic-memory-block"><h4>可变人格</h4>'+(factText||'<p class="muted">还没有成员记忆</p>')+'</div>'+
+    '<small>下方可手动修改内容、删除误记，或关闭某一类的模型审核。</small>'+
+    '<div class="toolbar">'+button('手动编辑可塑性记忆','plastic-memory-edit','edit','secondary')+'</div></section>';
+}
+
+async function editPlasticMemory(){
+  if(!await saveConfig({quiet:true}))return;
+  const id=S.personaId;
+  const value=await request('/api/plastic-memory?id='+encodeURIComponent(id));
+  const {style,personality}=value;
+  const fields='<div class="plastic-edit-body">'+
+    '<label class="checkline"><input type="checkbox" name="learnStyle" '+(style.enabled?'checked':'')+'>模型审核并更新可变人设</label>'+
+    '<label class="field"><span>可变人设</span><textarea name="style" rows="5" maxlength="2000">'+esc(style.text)+'</textarea></label>'+
+    '<label class="checkline"><input type="checkbox" name="learnFacts" '+(personality.enabled?'checked':'')+'>模型审核并更新可变人格</label>'+
+    '<label class="field"><span>可变人格 · 通用内容</span><textarea name="personality" rows="4" maxlength="6000">'+esc(personality.text)+'</textarea></label>'+
+    (personality.entries.length?'<h4>成员记忆</h4><p class="field-help">清空相应段落后保存即可删除。私聊记忆遵守会话的共享权限。</p>'+
+      personality.entries.map((entry,i)=>memoryMemberLine(entry,i,true)).join(''):'')+'</div>';
+  const result=await ask({title:'手动编辑可塑性记忆',fields,confirm:'保存可塑性记忆',onSubmit:async form=>{
+    const entries=personality.entries.flatMap(({id,subject,origin},i)=>{
+      const text=form['member-'+i].trim();
+      return text?[{id,subject,origin,text}]:[];
+    });
+    return request('/api/plastic-memory',{method:'PUT',body:{
+      id,style:{text:form.style,enabled:form.learnStyle==='on',revision:style.revision},
+      personality:{text:form.personality,enabled:form.learnFacts==='on',revision:personality.revision,entries},
+    }});
+  }});
+  if(result){
+    PlasticUI.set(id,result);
+    if(S.personaId===id&&S.page==='personas'&&$('#plastic-memory'))$('#plastic-memory').outerHTML=plasticMemoryPanel(id);
+    toast('可塑性记忆已保存');
+  }
+}
 
 function formatLogDetail(value){if(typeof value!=='string')return JSON.stringify(value,null,2);try{return JSON.stringify(JSON.parse(value),null,2);}catch{return value;}}
 
@@ -1089,12 +1466,6 @@ function renderMemorySources(items) {
   }).join('')+'</div>';
 }
 
-function sourceParagraphs(text,sources,savedText) {
-  const lines=String(text||'').split('\n').filter(line=>line.trim());
-  const saved=new Set(String(savedText||'').split('\n'));
-  return renderMemorySources(lines.flatMap((line,index)=>saved.has(line)
-    ?[{position:index+1,source:sources?.[line]}]:[]));
-}
 function modelPicker(provider,p){const data=ProviderModels.get(provider.id),models=data?.models||[];return '<div class="field wide"><span>服务商可用模型</span><select data-bind="'+p+'.model"><option value="'+esc(provider.model)+'">'+esc(provider.model)+'（当前配置）</option>'+models.filter(m=>m.id!==provider.model).map(m=>'<option value="'+esc(m.id)+'">'+esc(m.name||m.id)+' · '+esc(m.id)+(m.inputModalities?.length?' · '+esc(m.inputModalities.join('/')):'')+'</option>').join('')+'</select>'+button('读取最新模型列表','provider-models-sync','refresh','secondary','data-id="'+esc(provider.id)+'"')+'<small>'+(data?.at?'上次读取：'+esc(time(data.at))+' · '+models.length+' 个模型':'尚未读取；从当前配置的服务商接口查询，不产生聊天生成。')+'</small></div>';}
 async function loadProviderModels(){const id=S.providerId||S.config.providers[0]?.id;if(!id)return;ProviderModels.set(id,await request('/api/provider-models?id='+encodeURIComponent(id)));if(S.page==='providers')renderPage();}
 actions['provider-models-sync']=async el=>{if(!await saveConfig({quiet:true}))return;ProviderModels.set(el.dataset.id,await request('/api/provider-models/sync',{method:'POST',body:{id:el.dataset.id}}));renderPage();toast('已读取服务商最新模型列表');};
@@ -1119,17 +1490,19 @@ let momentsState=null;
 let momentWebJob=null;
 let savingMomentForm=false;
 function momentsPage(){
-  if(!momentsState)return '<section class="panel">正在读取动态设置…</section>';
+  const header=heading('QQ SPACE','QQ 动态','由当前 QQ 账号发布，好友可见。软件运行并连接 QQ 时按间隔检查。')+
+    notice('此页面不受限于右上角保存！请手动点击此页面自带的保存按钮！','warning');
+  if(!momentsState)return header+'<section class="panel">正在读取动态设置…</section>';
   const s=momentsState;
-  return heading('QQ SPACE','QQ 动态','由当前 QQ 账号发布，好友可见。软件运行并连接 QQ 时按间隔检查。')+
-    '<form id="moments-form" class="panel"><div class="form-grid">'+
+  return header+'<form id="moments-form" class="panel"><div class="form-grid">'+
     '<label class="checkline"><input name="enabled" type="checkbox" '+(s.enabled?'checked':'')+'>自动发布</label>'+
     '<label class="checkline"><input name="repliesEnabled" type="checkbox" '+(s.repliesEnabled?'checked':'')+'>自动回复自己动态下的新评论和楼中楼</label>'+
     '<label class="field"><span>评论回复概率 <output id="reply-chance">'+esc(s.replyChance??100)+'%</output></span><input type="range" name="replyChance" data-range-motion="comments" min="0" max="100" value="'+esc(s.replyChance??100)+'"></label>'+
     '<label class="field"><span>最近评论处理</span><small>'+esc(s.replyStatus?[time(s.replyStatus.at),s.replyStatus.status,s.replyStatus.error||s.replyStatus.text].filter(Boolean).join(' · '):'暂无记录')+'</small></label>'+
     '<p class="field wide">评论检查会在活跃时保持 2 分钟，空闲时逐步延长至 15 分钟。仅处理最近 20 条自己的动态，包含群友之间的楼中楼；不回复自己。'+esc(s.pollStatus?('最近检查 '+time(s.pollStatus.checkedAt)+' · 下次 '+time(s.pollStatus.nextAt)):'')+'</p>'+
     '<label class="field"><span>发布间隔（小时）</span><input required name="hours" type="number" min="1" max="720" step="0.1" value="'+esc(s.hours)+'"></label>'+
-    '<label class="field"><span>动态人设</span><select name="profile">'+Object.keys(s.profiles).map(n=>'<option '+(n===s.active?'selected':'')+'>'+esc(n)+'</option>').join('')+'<option value="">新建人设…</option></select></label>'+
+    '<div class="field"><label><span>动态人设</span><select name="profile">'+momentProfileOptions(s)+'</select></label>'+
+    '<div>'+button('删除选中人设','moments-delete-profile','trash','secondary small','type="button" '+(s.active?'':'disabled'))+'</div></div>'+
     '<label class="field"><span>保存为</span><input name="active" maxlength="60" required value="'+esc(s.active)+'"></label>'+
     '<label class="field wide"><span>动态人设正文</span><textarea name="prompt" maxlength="3000" required>'+esc(s.profiles[s.active]||'')+'</textarea></label>'+
     '<div class="field wide"><label class="checkline"><input type="checkbox" name="web" '+(s.web?'checked':'')+'>联网找动态话题</label>'
@@ -1143,7 +1516,38 @@ function momentsPage(){
     (s.history.map(r=>'<p><strong>'+esc(time(r.at))+' · '+esc(r.status)+(r.sourceMode?' · '+esc(r.sourceMode==='web'?'联网话题':'自定话题'):'')+(r.profile?' · '+esc(r.profile):'')+'</strong><br>'+esc(r.text||r.error||'')+(r.text&&r.error?' · '+esc(r.error):'')+(r.image?' · '+esc(r.image):'')+((r.friends||(r.friend?[r.friend]:[])).map(id=>' · @'+esc(id)).join(''))+(r.sources||[]).map(s=>' · <a href="'+esc(safeUrl(s.url))+'" target="_blank" rel="noopener">'+esc(s.title)+'</a>').join('')+'</p>').join('')||'<p>暂无记录</p>')+'</section>';
 }
 document.addEventListener('input',e=>{if(e.target.form?.id==='moments-form'&&e.target.name==='chance')e.target.closest('label').querySelector('output').textContent=e.target.value+'%';});
-document.addEventListener('change',e=>{const f=e.target.form;if(f?.id==='moments-form'&&e.target.name==='profile'){f.elements.active.value=e.target.value;f.elements.prompt.value=momentsState.profiles[e.target.value]||'';}});
+function momentProfileOptions(state){
+  return Object.keys(state.profiles).map(name=>'<option '+(name===state.active?'selected ':'')+'value="'+esc(name)+'">'+esc(name)+'</option>').join('')+
+    '<option value="" '+(state.active?'':'selected')+'>新建人设…</option>';
+}
+function showMomentProfile(form,name){
+  form.elements.active.value=name;
+  form.elements.prompt.value=momentsState.profiles[name]||'';
+  const remove=$('[data-action="moments-delete-profile"]',form);
+  if(remove)remove.disabled=!name;
+}
+document.addEventListener('change',e=>{
+  const form=e.target.form;
+  if(form?.id==='moments-form'&&e.target.name==='profile')showMomentProfile(form,e.target.value);
+});
+actions['moments-delete-profile']=async button=>{
+  const form=button.form;
+  const name=form.elements.profile.value;
+  if(!name||savingMomentForm)return;
+  const okay=await ask({title:'删除动态人设「'+name+'」？',confirm:'删除人设',danger:true});
+  if(!okay)return;
+  savingMomentForm=true;form.inert=true;
+  try{
+    if(momentWebJob)await momentWebJob;
+    momentsState={...momentsState,...await request('/api/moments/profile',{method:'DELETE',body:{name}})};
+    if(form.isConnected){
+      form.elements.profile.innerHTML=momentProfileOptions(momentsState);
+      showMomentProfile(form,momentsState.active);
+      if(!momentsState.active)form.elements.enabled.checked=false;
+    }
+    toast('已删除动态人设');
+  }finally{savingMomentForm=false;form.inert=false;}
+};
 document.addEventListener('change',e=>{
   if(e.target.form?.id==='moments-form'&&e.target.name==='mention')$('#moments-manual-mentions').hidden=e.target.value!=='manual';
 });
@@ -1224,14 +1628,16 @@ const functionSearchExtras=[
   ['groups','切换 QQ 账号','[data-action="qq-switch"]','多账号 快速登录'],
   ['groups','扫码添加账号','[data-action="qq-add-account"]','QQ 双账号'],
   ['groups','单轮最多发送几条','#max-reply-messages','10条 最大条数 分条 消息上限'],
-  ['personas','编辑可变人设','#variable-persona-enabled','可塑性记忆 说话习惯'],
-  ['personas','编辑可变人格','#variable-personality-enabled','可塑性记忆 称呼 爱好'],
+  ['personas','手动编辑可塑性记忆','[data-action="plastic-memory-edit"]','可变人设 可变人格 说话习惯 称呼 爱好'],
   ['setup','启用自带 QQ 组件','#napcat-drop','nap.zip 扫码 二维码 离线'],
+  ['setup','QQ 组件下载线路','[data-download-source="qq"]','nap.zip 下载 镜像'],
+  ['updates','软件更新下载线路','[data-download-source="update"]','下载 镜像 GitHub'],
   ['voice','刷新官方模型列表','[data-action="breeze-models"]','Breeze 语音 获取模型'],
   ['moments','自动发布 QQ 动态','#moments-form [name="enabled"]','空间 朋友圈'],
   ['moments','自动回复动态评论','#moments-form [name="repliesEnabled"]','空间 评论 楼中楼'],
   ['moments','评论回复概率','#moments-form [name="replyChance"]','QQ空间 回复概率'],
   ['moments','动态人设','#moments-form [name="profile"]','QQ空间 提示词'],
+  ['moments','删除选中人设','[data-action="moments-delete-profile"]','QQ空间 动态 删除人设'],
   ['moments','发布间隔','#moments-form [name="hours"]','QQ空间 发布频率'],
   ['moments','动态话题与内容要求','#moments-form [name="topic"]','QQ空间 帖子'],
   ['moments','联网找动态话题','#moments-form [name="web"]','新闻 搜索'],
@@ -1245,6 +1651,7 @@ const functionSearchExtras=[
   ['groups','跨会话权限','[data-cross-target]','私聊 转达 共享记忆'],
   ['groups','输入 Token 预估','#input-estimate','token 输入预算'],
   ['personas','导入默认人设','[data-action="starter-personas"]','小鲸鱼 小u'],
+  ['appearance','选择背景图片','[data-action="pick-background"]','背景 壁纸 配色 特效'],
   ['overview','切换黑夜模式','#theme-toggle','主题 深色 夜间 日间'],
 ];
 let functionIndex,matchedFunctions=[];
